@@ -1,7 +1,7 @@
 name: Compilar probar y publicar JavaFX
 on:
   push:
-    branches: [main, codex/version-3.0]
+    branches: [main, codex/version-3.0, codex/mejoras-3-0-1]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -34,7 +34,7 @@ jobs:
       - name: Compilar
         run: mvn -B -ntp compile
       - name: Ejecutar pruebas unitarias
-        run: mvn -B -ntp test "-Dtest=BusinessRulesTest,SecurityTest,EnterpriseRulesTest"
+        run: mvn -B -ntp test "-Dtest=BusinessRulesTest,SecurityTest,EnterpriseRulesTest,ConfiguracionTlsTest"
       - name: Generar JAR y distribución
         run: |
           mvn -B -ntp package -DskipTests
@@ -77,13 +77,17 @@ jobs:
           MYSQL_PWD: ci-ephemeral-only
         run: |
           mysql --protocol=TCP -h 127.0.0.1 -P 33306 -u root barberia_ci < database/01_schema.sql
-          mysql --protocol=TCP -h 127.0.0.1 -P 33306 -u root barberia_ci < database/02_demo.sql
+          mysql --protocol=TCP -h 127.0.0.1 -P 33306 -u root barberia_ci < src/test/resources/fixtures/02_pruebas.sql
           mysql --protocol=TCP -h 127.0.0.1 -P 33306 -u root barberia_ci < database/03_v3.sql
-          mysql --protocol=TCP -h 127.0.0.1 -P 33306 -u root barberia_ci < database/04_demo_v3.sql
+          mysql --protocol=TCP -h 127.0.0.1 -P 33306 -u root barberia_ci < src/test/resources/fixtures/04_pruebas.sql
+          mysql --protocol=TCP -h 127.0.0.1 -P 33306 -u root barberia_ci < database/06_turnos.sql
+          mysql --protocol=TCP -h 127.0.0.1 -P 33306 -u root barberia_ci < database/07_comisiones.sql
+          mysql --protocol=TCP -h 127.0.0.1 -P 33306 -u root barberia_ci < database/08_descuentos.sql
+          mysql --protocol=TCP -h 127.0.0.1 -P 33306 -u root barberia_ci < database/09_combos.sql
           python3 - <<'PYCODE'
           import base64,secrets
           from pathlib import Path
-          Path('config.properties').write_text('db.url=jdbc:mysql://127.0.0.1:33306/barberia_ci?sslMode=DISABLED&connectionTimeZone=America/Santo_Domingo\ndb.user=root\ndb.password=ci-ephemeral-only\nsecurity.key='+base64.b64encode(secrets.token_bytes(32)).decode()+'\ndemo.admin.password=AdminDemo2026!\ndemo.recepcion.password=RecepDemo2026!\ndemo.barbero.password=BarberoDemo2026!\n')
+          Path('config.properties').write_text('db.url=jdbc:mysql://127.0.0.1:33306/barberia_ci?sslMode=DISABLED&allowPublicKeyRetrieval=true&connectionTimeZone=America/Santo_Domingo\ndb.user=root\ndb.password=ci-ephemeral-only\nsecurity.key='+base64.b64encode(secrets.token_bytes(32)).decode()+'\nprueba.admin.password=AdminPrueba2026!\nprueba.recepcion.password=RecepPrueba2026!\nprueba.barbero.password=BarberoPrueba2026!\n')
           PYCODE
       - name: Verificar integración y GUI en base aislada
         env:
@@ -99,7 +103,7 @@ jobs:
             target/surefire-reports/
             target/evidencias/
   publish:
-    name: Publicar Barbería 3.0
+    name: Publicar FadeFlow
     needs: [build, integration]
     if: github.ref == 'refs/heads/codex/version-3.0' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -119,5 +123,5 @@ jobs:
           if gh release view v3.0.1 >/dev/null 2>&1; then
             echo 'La versión 3.0 ya existe y conserva sus archivos originales.'
           else
-            gh release create v3.0.1 release-assets/* --target "$GITHUB_SHA" --title 'Barbería UNEV — Versión 3.0' --notes-file LEEME_DEMO.txt
+            gh release create v3.0.1 release-assets/* --target "$GITHUB_SHA" --title 'FadeFlow' --notes 'Distribución de FadeFlow'
           fi

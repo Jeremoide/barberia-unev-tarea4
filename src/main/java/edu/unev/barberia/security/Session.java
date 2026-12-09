@@ -8,6 +8,10 @@ public record Session(
     return rol.equals("ADMINISTRADOR");
   }
 
+  public boolean encargado() { return rol.equals("ENCARGADO"); }
+
+  public boolean supervisor() { return admin() || encargado(); }
+
   public boolean barbero() {
     return rol.equals("BARBERO");
   }

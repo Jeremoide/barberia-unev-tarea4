@@ -19,7 +19,7 @@ Fuente: Plan de mejora integral de Programación II UNEV. Se adaptan procesos a 
 | Reportes, vista previa, impresión y PDF | Citas, ventas, inventario, caja y clientes; Excel de citas adicional |
 | Estados e indicadores gráficos | Estado de citas/ventas/recordatorios, gráficas, alertas, puntos y nivel de cliente |
 
-La tabla ordena la página cargada; no se afirma ordenamiento global por cualquier columna de todas las páginas. Se probaron capturas de 1366×768, 1024×768, 768×1024 y 412×915; las tablas anchas tienen desplazamiento horizontal y los modales desplazamiento vertical.
+Las columnas de datos admitidas ordenan el conjunto completo antes de paginar; los identificadores internos de relación no se presentan como columnas ordenables. Se probaron capturas de 1366×768, 1024×768, 768×1024 y 412×915; las tablas anchas tienen desplazamiento horizontal y los modales desplazamiento vertical.
 
 ## Backend obligatorio
 

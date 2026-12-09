@@ -45,8 +45,13 @@ public final class Editor {
             root,
             Math.max(350, Math.min(520, App.window.getWidth() - 24)),
             Math.min(650, App.window.getHeight() - 30));
+    edu.unev.barberia.ui.Tema.aplicar(root);
+    edu.unev.barberia.ui.Movimiento.instalar(scene);
+    edu.unev.barberia.ui.Movimiento.aparecer(root);
     scene.getStylesheets().add(Editor.class.getResource("/vistas/styles.css").toExternalForm());
     e.stage.setScene(scene);
+    e.stage.setMinWidth(320);
+    e.stage.setMinHeight(300);
     e.stage.showAndWait();
   }
 
@@ -93,6 +98,7 @@ public final class Editor {
       case "Servicios" -> {
         text("nombre", "Nombre del servicio");
         text("precio", "Precio RD$");
+        if (!App.session.admin()) fields.get("precio").setDisable(true);
         text("duracion", "Duración en minutos");
         choice(
             "categoria_id",
@@ -196,11 +202,9 @@ public final class Editor {
             default -> throw new IllegalArgumentException("Módulo inválido.");
           };
       guardar.setDisable(true);
-      error
-          .textProperty()
-          .addListener((o, a, b) -> {
-            if (!b.equals("Procesando…")) guardar.setDisable(false);
-          });
+      error.textProperty().addListener((o, a, b) -> {
+        if (!b.equals("Procesando…")) guardar.setDisable(false);
+      });
       App.work(
           job,
           v -> {

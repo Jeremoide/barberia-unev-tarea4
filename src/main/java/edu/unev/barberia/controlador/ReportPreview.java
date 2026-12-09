@@ -17,9 +17,11 @@ public final class ReportPreview {
     d.getDialogPane()
         .getStylesheets()
         .add(ReportPreview.class.getResource("/vistas/styles.css").toExternalForm());
+    edu.unev.barberia.ui.Tema.aplicar(d.getDialogPane());
     TextArea preview = new TextArea(String.join("\n", PdfReport.lines(title, rows)));
     preview.setEditable(false);
-    preview.setPrefSize(850, 550);
+    preview.setPrefSize(Math.max(240, Math.min(850, App.window.getWidth() - 90)),
+        Math.max(180, Math.min(550, App.window.getHeight() - 220)));
     Label status = new Label();
     Button pdf = new Button("Exportar PDF"), print = new Button("Imprimir");
     pdf.setOnAction(e -> {
@@ -63,7 +65,7 @@ public final class ReportPreview {
         status.setText(success ? "Enviado a impresión." : "La impresión no se completó.");
       }
     });
-    d.getDialogPane().setContent(new VBox(12, new HBox(12, pdf, print), preview, status));
+    d.getDialogPane().setContent(new VBox(12, new FlowPane(12, 8, pdf, print), preview, status));
     d.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
     d.showAndWait();
   }

@@ -19,6 +19,7 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 @EnabledIfEnvironmentVariable(named = "BARBERIA_UI", matches = "true")
+@EnabledIfEnvironmentVariable(named = "BARBERIA_DB_TEST", matches = "true")
 class UiTest {
   static Path images = Path.of(System.getProperty("barberia.evidenceDir", "target/evidencias"));
 
@@ -89,36 +90,79 @@ class UiTest {
     });
   }
 
+  static Stage modal(String title) throws Exception {
+    waitFor(() -> Window.getWindows().stream().anyMatch(w ->
+        w instanceof Stage st && st != App.window && st.isShowing() && st.getTitle().contains(title)));
+    return fx(() -> (Stage) Window.getWindows().stream().filter(w ->
+        w instanceof Stage st && st != App.window && st.isShowing() && st.getTitle().contains(title))
+        .findFirst().orElseThrow());
+  }
+
+  static Control campo(Stage modal, String label) {
+    return (Control) modal.getScene().getRoot().lookupAll(".label").stream()
+        .filter(n -> n instanceof Label l && label.equals(l.getText()) && l.getLabelFor() != null)
+        .map(n -> ((Label)n).getLabelFor()).findFirst().orElseThrow();
+  }
+
+  static Stage abrirCrear(String modulo, String title) throws Exception {
+    size(1000, 700);
+    click(modulo);
+    waitFor(() -> ((Label)root().lookup("#titulo")).getText().equals(modulo)
+        && root().lookupAll(".button").stream().anyMatch(n -> n instanceof Button b && b.getText().equals("Crear")));
+    size(412, 550);
+    Platform.runLater(() -> button(root(), "Crear").fire());
+    Stage st = modal(title);
+    fx(() -> { assertTrue(st.getWidth() <= 430, "El formulario excede la ventana estrecha"); return null; });
+    return st;
+  }
+
+  static void guardar(Stage modal) throws Exception {
+    fx(() -> { button(modal.getScene().getRoot(), "Guardar").fire(); return null; });
+    waitFor(() -> !modal.isShowing());
+  }
+
   @Test
   void flujoRealYCapturas() throws Exception {
     CountDownLatch start = new CountDownLatch(1);
     Platform.startup(start::countDown);
     assertTrue(start.await(10, TimeUnit.SECONDS));
-    // Enrollment is intentionally reset for the academic demo account, so the owner can enroll
+    // Enrollment is intentionally reset for the academic prueba account, so the owner can enroll
     // after tests.
     try (var c = Database.connection()) {
+      long encargadoRole=Store.id(Store.one(c,"SELECT id FROM roles WHERE nombre='ENCARGADO'"),"id");
+      Store.insert(c,"INSERT INTO usuarios(nombre,usuario,correo,password_hash,rol_id,activo) VALUES (?,?,?,?,?,1)",
+          "Encargado Prueba","encargado.prueba","encargado.prueba@example.com",
+          org.mindrot.jbcrypt.BCrypt.hashpw("EncargadoPrueba2026!", org.mindrot.jbcrypt.BCrypt.gensalt(10)),encargadoRole);
       Store.update(
           c,
           "DELETE FROM usuario_2fa WHERE usuario_id IN (SELECT id FROM usuarios WHERE usuario IN"
-              + " ('admin.demo','recepcion.demo','barbero.demo'))");
+              + " ('admin.prueba','recepcion.prueba','barbero.prueba'))");
       Store.update(
           c,
           "UPDATE usuarios SET fallos=0,bloqueado_hasta=NULL WHERE usuario IN"
-              + " ('admin.demo','recepcion.demo','barbero.demo')");
+              + " ('admin.prueba','recepcion.prueba','barbero.prueba')");
     }
     try {
       fx(() -> {
         new App().start(new Stage());
         return null;
       });
+      if (fx(() -> root().getStyleClass().contains("tema-claro"))) click("Modo oscuro");
       for (int[] dim : new int[][] {{1366, 768}, {1024, 768}, {768, 1024}, {412, 915}}) {
         size(dim[0], dim[1]);
         shot("login_" + dim[0] + "x" + dim[1]);
       }
+      assertFalse(fx(() -> root().getStyleClass().contains("tema-claro")));
+      click("Modo claro");
+      assertTrue(fx(() -> root().getStyleClass().contains("tema-claro")));
+      shot("login_claro");
+      click("Modo oscuro");
+      assertFalse(fx(() -> root().getStyleClass().contains("tema-claro")));
+      click("Modo claro");
       fx(() -> {
-        ((TextField) root().lookup("#usuario")).setText("admin.demo");
+        ((TextField) root().lookup("#usuario")).setText("admin.prueba");
         ((PasswordField) root().lookup("#clave"))
-            .setText(Database.option("demo.admin.password", ""));
+            .setText(Database.option("prueba.admin.password", ""));
         return null;
       });
       click("Continuar con verificación");
@@ -144,6 +188,8 @@ class UiTest {
       });
       click("Verificar e ingresar");
       waitFor(() -> App.session != null && root().lookupAll(".card").size() == 4);
+      assertTrue(fx(() -> root().getStyleClass().contains("tema-claro")));
+      click("Modo oscuro");
       for (int[] dim : new int[][] {{1366, 768}, {1024, 768}, {768, 1024}, {412, 915}}) {
         size(dim[0], dim[1]);
         shot("dashboard_" + dim[0] + "x" + dim[1]);
@@ -153,8 +199,12 @@ class UiTest {
               App.session,
               java.time.LocalDate.now().minusDays(20),
               java.time.LocalDate.now().plusDays(7),
-              images.resolve("Reporte_Demo_Administrador.xlsx"));
+              images.resolve("Reporte_Prueba_Administrador.xlsx"));
       size(1366, 768);
+      click("Modo claro");
+      assertTrue(fx(() -> root().getStyleClass().contains("tema-claro")));
+      shot("dashboard_claro");
+      click("Modo oscuro");
       click("Clientes");
       waitFor(() ->
           root().lookup(".table-view") != null
@@ -194,8 +244,47 @@ class UiTest {
         return null;
       });
       shot("clientes_final");
+      // Cada formulario se abre, valida y guarda en la base aislada a tamaño estrecho.
+      String tag="ui"+Long.toString(System.nanoTime(),36);
+      Stage cliente = abrirCrear("Clientes", "Nuevo Clientes");
+      fx(() -> { ((TextField)campo(cliente,"Nombre completo")).setText(tag);
+        ((TextField)campo(cliente,"Teléfono")).setText("8095550987"); return null; });
+      guardar(cliente);
+      try(var c=Database.connection()) { assertNotNull(Store.one(c,"SELECT id FROM clientes WHERE nombre=?",tag)); Store.update(c,"DELETE FROM clientes WHERE nombre=?",tag); }
+
+      Stage servicio = abrirCrear("Servicios", "Nuevo Servicios");
+      fx(() -> { ((TextField)campo(servicio,"Nombre del servicio")).setText(tag);
+        ((TextField)campo(servicio,"Precio RD$")).setText("300");
+        ((TextField)campo(servicio,"Duración en minutos")).setText("30");
+        ((ComboBox<?>)campo(servicio,"Categoría")).getSelectionModel().selectFirst(); return null; });
+      guardar(servicio);
+      try(var c=Database.connection()) { assertNotNull(Store.one(c,"SELECT id FROM servicios WHERE nombre=?",tag)); Store.update(c,"DELETE FROM servicios WHERE nombre=?",tag); }
+
+      Stage cita = abrirCrear("Citas", "Nuevo Citas");
+      java.time.LocalDate citaDia=java.time.LocalDate.now().plusWeeks(60).with(java.time.temporal.TemporalAdjusters.next(java.time.DayOfWeek.MONDAY));
+      fx(() -> { for(String label : java.util.List.of("Cliente","Barbero","Servicio"))
+          ((ComboBox<?>)campo(cita,label)).getSelectionModel().selectFirst();
+        ((DatePicker)campo(cita,"Fecha")).setValue(citaDia);
+        ((TextField)campo(cita,"Hora (HH:mm)")).setText("10:00"); return null; });
+      guardar(cita);
+      try(var c=Database.connection()) { var r=Store.one(c,"SELECT id FROM citas WHERE fecha=? ORDER BY id DESC LIMIT 1",citaDia.atTime(10,0)); assertNotNull(r); Store.update(c,"DELETE FROM citas WHERE id=?",r.get("id")); }
+
+      Stage usuario = abrirCrear("Usuarios", "Nuevo Usuarios");
+      fx(() -> { ((TextField)campo(usuario,"Nombre completo")).setText(tag);
+        ((TextField)campo(usuario,"Usuario")).setText(tag);
+        ((TextField)campo(usuario,"Correo electrónico")).setText(tag+"@example.com");
+        ((PasswordField)campo(usuario,"Contraseña (vacía conserva la actual)")).setText("ClavePrueba123!");
+        ((ComboBox<?>)campo(usuario,"Rol")).getSelectionModel().selectFirst(); return null; });
+      guardar(usuario);
+      try(var c=Database.connection()) { assertNotNull(Store.one(c,"SELECT id FROM usuarios WHERE usuario=?",tag)); Store.update(c,"DELETE FROM usuarios WHERE usuario=?",tag); }
+      size(1366,768);
       for (String module :
           java.util.List.of(
+              "Turnos",
+              "Comisiones",
+              "Descuentos",
+              "Combos",
+              "Atenciones",
               "Inventario",
               "Lotes",
               "Compras",
@@ -214,6 +303,7 @@ class UiTest {
       }
       click("Inventario");
       Thread.sleep(300);
+      size(412,550);
       Platform.runLater(() -> button(root(), "＋ Nuevo producto").fire());
       waitFor(() ->
           Window.getWindows().stream()
@@ -232,6 +322,7 @@ class UiTest {
                       .findFirst()
                       .orElseThrow());
       fx(() -> {
+        assertTrue(productModal.getWidth() <= 430, "El formulario de producto excede la ventana estrecha");
         button(productModal.getScene().getRoot(), "Guardar").fire();
         return null;
       });
@@ -245,10 +336,16 @@ class UiTest {
             SwingFXUtils.fromFXImage(im, null),
             "png",
             images.resolve("v3_modal_producto.png").toFile());
-        productModal.close();
+        ((TextField)campo(productModal,"Código único")).setText(tag);
+        ((TextField)campo(productModal,"Nombre")).setText(tag);
+        ((TextField)campo(productModal,"Categoría")).setText("Prueba");
+        ((TextField)campo(productModal,"Precio de venta")).setText("120");
         return null;
       });
+      guardar(productModal);
+      try(var c=Database.connection()) { assertNotNull(Store.one(c,"SELECT id FROM productos WHERE codigo=?",tag)); Store.update(c,"DELETE FROM productos WHERE codigo=?",tag); }
 
+      size(1366,768);
       click("Ventas");
       Thread.sleep(300);
       Platform.runLater(() -> button(root(), "＋ Nueva venta").fire());
@@ -288,16 +385,14 @@ class UiTest {
         cartModal.close();
         return null;
       });
-      for (String role : new String[] {"recepcion", "barbero"}) {
+      for (String role : new String[] {"encargado", "recepcion", "barbero"}) {
         click("Cerrar sesión");
         waitFor(() -> root().lookup("#usuario") != null && root().lookup("#clave") != null);
         fx(() -> {
-          ((TextField) root().lookup("#usuario")).setText(role + ".demo");
+          ((TextField) root().lookup("#usuario")).setText(role + ".prueba");
           ((PasswordField) root().lookup("#clave"))
-              .setText(
-                  Database.option(
-                      "demo." + (role.equals("recepcion") ? "recepcion" : "barbero") + ".password",
-                      ""));
+              .setText(role.equals("encargado") ? "EncargadoPrueba2026!" :
+                  Database.option("prueba." + role + ".password", ""));
           return null;
         });
         click("Continuar con verificación");
@@ -313,7 +408,9 @@ class UiTest {
         waitFor(() -> App.session != null && root().lookupAll(".card").size() == 4);
         size(1366, 768);
         shot("rol_" + role);
-        assertFalse(rootVisible("#usuarios"));
+        if (role.equals("encargado")) assertTrue(rootVisible("#usuarios"));
+        else assertFalse(rootVisible("#usuarios"));
+        assertFalse(rootVisible("#accesosButton"));
         if (role.equals("barbero")) assertFalse(rootVisible("#clientesButton"));
       }
     } finally {
@@ -323,14 +420,17 @@ class UiTest {
         return null;
       });
       try (var c = Database.connection()) {
+        Store.update(c,"DELETE FROM acceso_log WHERE usuario='encargado.prueba'");
+        Store.update(c,"DELETE FROM usuario_2fa WHERE usuario_id IN (SELECT id FROM usuarios WHERE usuario='encargado.prueba')");
+        Store.update(c,"DELETE FROM usuarios WHERE usuario='encargado.prueba'");
         Store.update(
             c,
             "DELETE FROM usuario_2fa WHERE usuario_id IN (SELECT id FROM usuarios WHERE usuario IN"
-                + " ('admin.demo','recepcion.demo','barbero.demo'))");
+                + " ('admin.prueba','recepcion.prueba','barbero.prueba'))");
         Store.update(
             c,
             "UPDATE usuarios SET fallos=0,bloqueado_hasta=NULL WHERE usuario IN"
-                + " ('admin.demo','recepcion.demo','barbero.demo')");
+                + " ('admin.prueba','recepcion.prueba','barbero.prueba')");
       }
       Database.close();
     }

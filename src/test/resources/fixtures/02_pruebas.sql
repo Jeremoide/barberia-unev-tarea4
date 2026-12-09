@@ -13,21 +13,21 @@
 /*M!100616 SET @OLD_NOTE_VERBOSITY=@@NOTE_VERBOSITY, NOTE_VERBOSITY=0 */;
 
 SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
-INSERT INTO `usuarios` (`id`, `nombre`, `usuario`, `correo`, `password_hash`, `rol_id`, `activo`, `fallos`, `bloqueado_hasta`, `creado`) VALUES (1,'Administrador Demo','admin.demo','admin.demo@example.com','$2a$12$6DvM7raEY/lpebAa40gYauRmX01oke/IfRzBQ70J5.Cd3W3Ic2PTK',1,1,0,NULL,'2026-11-21 03:36:18');
-INSERT INTO `usuarios` (`id`, `nombre`, `usuario`, `correo`, `password_hash`, `rol_id`, `activo`, `fallos`, `bloqueado_hasta`, `creado`) VALUES (2,'Recepción Demo','recepcion.demo','recepcion.demo@example.com','$2a$12$iP.xJLiOkwmxQmQejpUfe.PYdZmlEPMSCHw/.3SqSPSUzMlsv1sq6',2,1,0,NULL,'2026-11-21 03:36:18');
-INSERT INTO `usuarios` (`id`, `nombre`, `usuario`, `correo`, `password_hash`, `rol_id`, `activo`, `fallos`, `bloqueado_hasta`, `creado`) VALUES (3,'Carlos Barbero','barbero.demo','barbero.demo@example.com','$2a$12$6JaXSQVDSVSIVFkox4hRZOYpEBDlSvVauqj.0/9VvQIEg1WqNeWHy',3,1,0,NULL,'2026-11-21 03:36:19');
+INSERT INTO `usuarios` (`id`, `nombre`, `usuario`, `correo`, `password_hash`, `rol_id`, `activo`, `fallos`, `bloqueado_hasta`, `creado`) VALUES (1,'Administrador Prueba','admin.prueba','admin.prueba@example.com','$2a$12$mY2gcujR7f58gVZJI7R7zOxr5mOtlwZfBiT23KUPb24k4fpVo3WMm',1,1,0,NULL,'2026-11-21 03:36:18');
+INSERT INTO `usuarios` (`id`, `nombre`, `usuario`, `correo`, `password_hash`, `rol_id`, `activo`, `fallos`, `bloqueado_hasta`, `creado`) VALUES (2,'Recepción Prueba','recepcion.prueba','recepcion.prueba@example.com','$2a$12$NXCp4UfL3QxW6H5VzSaPCeoGZ9i8AJq0DW4n8TaUM8KhC9sYe8NNG',2,1,0,NULL,'2026-11-21 03:36:18');
+INSERT INTO `usuarios` (`id`, `nombre`, `usuario`, `correo`, `password_hash`, `rol_id`, `activo`, `fallos`, `bloqueado_hasta`, `creado`) VALUES (3,'Carlos Barbero','barbero.prueba','barbero.prueba@example.com','$2a$12$eu738tCXEm5S285R01m2UOqrUot.8JwTLdVNbQGgXbp//ITBqqgSG',3,1,0,NULL,'2026-11-21 03:36:19');
 COMMIT;
 SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
-INSERT INTO `clientes` (`id`, `nombre`, `telefono`, `correo`, `creado`) VALUES (1,'Ana Demo','809-555-0100','cliente0@example.com','2026-11-21 03:36:19');
-INSERT INTO `clientes` (`id`, `nombre`, `telefono`, `correo`, `creado`) VALUES (2,'Luis Demo','809-555-0101','cliente1@example.com','2026-11-21 03:36:19');
-INSERT INTO `clientes` (`id`, `nombre`, `telefono`, `correo`, `creado`) VALUES (3,'Pedro Demo','809-555-0102','cliente2@example.com','2026-11-21 03:36:19');
-INSERT INTO `clientes` (`id`, `nombre`, `telefono`, `correo`, `creado`) VALUES (4,'María Demo','809-555-0103','cliente3@example.com','2026-11-21 03:36:19');
-INSERT INTO `clientes` (`id`, `nombre`, `telefono`, `correo`, `creado`) VALUES (5,'José Demo','809-555-0104','cliente4@example.com','2026-11-21 03:36:19');
-INSERT INTO `clientes` (`id`, `nombre`, `telefono`, `correo`, `creado`) VALUES (6,'Clara Demo','809-555-0105','cliente5@example.com','2026-11-21 03:36:19');
-INSERT INTO `clientes` (`id`, `nombre`, `telefono`, `correo`, `creado`) VALUES (7,'Rafael Demo','809-555-0106','cliente6@example.com','2026-11-21 03:36:19');
-INSERT INTO `clientes` (`id`, `nombre`, `telefono`, `correo`, `creado`) VALUES (8,'Lucía Demo','809-555-0107','cliente7@example.com','2026-11-21 03:36:19');
+INSERT INTO `clientes` (`id`, `nombre`, `telefono`, `correo`, `creado`) VALUES (1,'Ana Prueba','809-555-0100','cliente0@example.com','2026-11-21 03:36:19');
+INSERT INTO `clientes` (`id`, `nombre`, `telefono`, `correo`, `creado`) VALUES (2,'Luis Prueba','809-555-0101','cliente1@example.com','2026-11-21 03:36:19');
+INSERT INTO `clientes` (`id`, `nombre`, `telefono`, `correo`, `creado`) VALUES (3,'Pedro Prueba','809-555-0102','cliente2@example.com','2026-11-21 03:36:19');
+INSERT INTO `clientes` (`id`, `nombre`, `telefono`, `correo`, `creado`) VALUES (4,'María Prueba','809-555-0103','cliente3@example.com','2026-11-21 03:36:19');
+INSERT INTO `clientes` (`id`, `nombre`, `telefono`, `correo`, `creado`) VALUES (5,'José Prueba','809-555-0104','cliente4@example.com','2026-11-21 03:36:19');
+INSERT INTO `clientes` (`id`, `nombre`, `telefono`, `correo`, `creado`) VALUES (6,'Clara Prueba','809-555-0105','cliente5@example.com','2026-11-21 03:36:19');
+INSERT INTO `clientes` (`id`, `nombre`, `telefono`, `correo`, `creado`) VALUES (7,'Rafael Prueba','809-555-0106','cliente6@example.com','2026-11-21 03:36:19');
+INSERT INTO `clientes` (`id`, `nombre`, `telefono`, `correo`, `creado`) VALUES (8,'Lucía Prueba','809-555-0107','cliente7@example.com','2026-11-21 03:36:19');
 COMMIT;
 SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 

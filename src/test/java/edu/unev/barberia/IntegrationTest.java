@@ -22,7 +22,7 @@ class IntegrationTest {
   @BeforeEach
   void start() throws Exception {
     try (var c = Database.connection()) {
-      for (String name : List.of("admin.demo", "recepcion.demo", "barbero.demo")) {
+      for (String name : List.of("admin.prueba", "recepcion.prueba", "barbero.prueba")) {
         var u =
             Store.one(
                 c,
@@ -183,6 +183,7 @@ class IntegrationTest {
           IllegalArgumentException.class,
           () -> service.appointment(admin, 0, cc, barber.empleado(), ss, date.plusMinutes(15)));
       service.appointment(recep, citaId, client, barber.empleado(), serviceId, date.plusHours(1));
+      service.iniciar(barber, citaId);
       service.status(barber, citaId, true);
       service.pay(recep, citaId);
       assertThrows(IllegalArgumentException.class, () -> service.pay(admin, ci));
@@ -200,6 +201,7 @@ class IntegrationTest {
             Store.update(c, "DELETE FROM facturas WHERE id=?", detail.get("factura_id"));
           Store.update(c, "DELETE FROM puntos WHERE cita_id=?", citaId);
           Store.update(c, "DELETE FROM movimientos_caja WHERE cita_id=?", citaId);
+          Store.update(c, "DELETE FROM comisiones WHERE pago_id IN (SELECT id FROM pagos WHERE cita_id=?)", citaId);
           Store.update(c, "DELETE FROM pagos WHERE cita_id=?", citaId);
           Store.update(c, "DELETE FROM citas WHERE id=?", citaId);
         }

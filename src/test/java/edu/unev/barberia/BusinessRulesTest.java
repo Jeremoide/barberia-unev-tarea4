@@ -11,13 +11,13 @@ class BusinessRulesTest {
   @Test
   @DisplayName("UT01 nombre válido conserva su contenido")
   void nombreValido() {
-    assertEquals("Ana Demo", BarberiaService.required("Ana Demo", "Nombre"));
+    assertEquals("Ana Prueba", BarberiaService.required("Ana Prueba", "Nombre"));
   }
 
   @Test
   @DisplayName("UT02 nombre válido elimina espacios exteriores")
   void nombreConEspaciosExteriores() {
-    assertEquals("Luis Demo", BarberiaService.required("  Luis Demo  ", "Nombre"));
+    assertEquals("Luis Prueba", BarberiaService.required("  Luis Prueba  ", "Nombre"));
   }
 
   @Test

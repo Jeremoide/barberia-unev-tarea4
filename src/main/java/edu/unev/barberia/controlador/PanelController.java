@@ -21,32 +21,37 @@ public final class PanelController {
   @FXML private VBox contenido;
   @FXML private DatePicker desde, hasta;
   @FXML private FlowPane filtros;
-  @FXML private Button usuarios, clientesButton, accesosButton;
+  @FXML private Button usuarios, clientesButton, accesosButton, tema, filtrosToggle;
   private String module = "Dashboard";
   private TableView<Map<String, Object>> table;
   private TilePane cards;
   private int page = 0;
   private String query = "", state = "TODOS";
   private int generation;
+  private String sortColumn;
+  private boolean sortDesc;
   private javafx.scene.Node navigation;
+  private boolean filtrosExpandido;
+  private boolean filtrosDisponibles;
 
   @FXML
   private void initialize() {
+    tema.setText(edu.unev.barberia.ui.Tema.textoBoton());
     mensaje.managedProperty().bind(mensaje.textProperty().isNotEmpty());
     mensaje.visibleProperty().bind(mensaje.managedProperty());
     navigation = root.getLeft();
     user.setText(App.session.nombre() + " · " + App.session.rol());
     desde.setValue(LocalDate.now().withDayOfMonth(1));
     hasta.setValue(LocalDate.now().plusMonths(1));
-    usuarios.setVisible(App.session.admin());
-    usuarios.setManaged(App.session.admin());
+    usuarios.setVisible(App.session.supervisor());
+    usuarios.setManaged(App.session.supervisor());
     clientesButton.setVisible(!App.session.barbero());
     clientesButton.setManaged(!App.session.barbero());
     accesosButton.setVisible(App.session.admin());
     accesosButton.setManaged(App.session.admin());
     for (String name :
         List.of("Dashboard", "Clientes", "Servicios", "Citas", "Usuarios", "Accesos")) {
-      if ((name.equals("Usuarios") || name.equals("Accesos")) && !App.session.admin()) continue;
+      if (name.equals("Usuarios") && !App.session.supervisor() || name.equals("Accesos") && !App.session.admin()) continue;
       if (name.equals("Clientes") && App.session.barbero()) continue;
       MenuItem m = new MenuItem(name);
       m.setOnAction(e -> navigate(name));
@@ -59,6 +64,10 @@ public final class PanelController {
             adapt(s.getWidth());
           }
         });
+    for (String name : (App.session.admin() ? List.of("Turnos", "Comisiones", "Descuentos", "Combos", "Atenciones") : App.session.barbero() ? List.of("Turnos", "Comisiones", "Atenciones") : App.session.encargado() ? List.of("Turnos", "Descuentos", "Combos", "Atenciones") : List.of("Turnos", "Descuentos", "Combos"))) {
+      Button nav=button(name,()->navigate(name));nav.setMaxWidth(Double.MAX_VALUE);sidebar.getChildren().add(nav);
+      MenuItem item=new MenuItem(name);item.setOnAction(e->navigate(name));menu.getItems().add(item);
+    }
     if (!App.session.barbero()) {
       Label section = new Label("OPERACIONES 3.0");
       section.getStyleClass().add("nav-section");
@@ -77,9 +86,8 @@ public final class PanelController {
               "Equipo",
               "Horarios",
               "Auditoría")) {
-        if (!App.session.admin()
-            && Set.of("Proveedores", "Compras", "Auditoría", "Equipo", "Horarios").contains(name))
-          continue;
+        if (name.equals("Auditoría") && !App.session.admin()) continue;
+        if (!App.session.supervisor() && Set.of("Proveedores", "Compras", "Equipo", "Horarios").contains(name)) continue;
         Button nav = button(name, () -> navigate(name));
         nav.setMaxWidth(Double.MAX_VALUE);
         sidebar.getChildren().add(nav);
@@ -109,6 +117,11 @@ public final class PanelController {
     refresh();
   }
 
+  @FXML private void cambiarTema() {
+    edu.unev.barberia.ui.Tema.alternar(root.getScene());
+    tema.setText(edu.unev.barberia.ui.Tema.textoBoton());
+  }
+
   private void adapt(double width) {
     boolean phone = width < 650, tablet = width < 1100;
     root.getStyleClass().removeAll("modo-telefono", "modo-tableta", "modo-escritorio");
@@ -117,24 +130,32 @@ public final class PanelController {
     menu.setVisible(phone);
     menu.setManaged(phone);
     filtros.setOrientation(javafx.geometry.Orientation.HORIZONTAL);
-    filtros.setPrefWrapLength(Math.max(320, width - 36));
+    filtros.setPrefWrapLength(Math.max(280, width - 36));
+    actualizarFiltros();
     if (cards != null) {
       cards.setPrefColumns(phone ? 1 : tablet ? 2 : 4);
       for (var node : cards.getChildren())
         ((javafx.scene.layout.Region) node).setPrefWidth(phone ? width - 60 : 200);
     }
     if (table != null) {
-      int shown = 0;
-      for (var column : table.getColumns()) {
-        boolean visible = !phone || (!column.getText().equals("id") && shown < 3);
-        column.setVisible(visible);
-        if (visible) shown++;
-      }
-      table.setColumnResizePolicy(
-          phone
-              ? TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS
-              : TableView.UNCONSTRAINED_RESIZE_POLICY);
+      // Mantener todas las columnas y permitir desplazamiento horizontal en pantallas estrechas.
+      for (var column : table.getColumns()) column.setVisible(true);
+      table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
     }
+  }
+
+  private void actualizarFiltros() {
+    boolean compacto = root.getScene() != null && root.getScene().getWidth() < 650;
+    filtrosToggle.setVisible(compacto && filtrosDisponibles);
+    filtrosToggle.setManaged(filtrosToggle.isVisible());
+    filtrosToggle.setText(filtrosExpandido ? "Ocultar filtros" : "Mostrar filtros");
+    filtros.setVisible(filtrosDisponibles && (!compacto || filtrosExpandido));
+    filtros.setManaged(filtros.isVisible());
+  }
+
+  @FXML private void alternarFiltros() {
+    filtrosExpandido = !filtrosExpandido;
+    actualizarFiltros();
   }
 
   @FXML
@@ -169,6 +190,8 @@ public final class PanelController {
 
   private void navigate(String name) {
     module = name;
+    sortColumn = null;
+    sortDesc = false;
     page = 0;
     query = "";
     state = "TODOS";
@@ -189,14 +212,20 @@ public final class PanelController {
     boolean standard =
         Set.of("Dashboard", "Clientes", "Servicios", "Citas", "Usuarios", "Accesos", "Reportes")
             .contains(module);
-    filtros.setVisible(standard);
-    filtros.setManaged(standard);
+    filtrosDisponibles = standard;
+    actualizarFiltros();
     contenido.getChildren().clear();
+    edu.unev.barberia.ui.Movimiento.aparecer(contenido);
     for (var node : sidebar.getChildren())
       if (node instanceof Button b) {
         b.getStyleClass().remove("nav-active");
         if (b.getText().equals(module)) b.getStyleClass().add("nav-active");
       }
+    if (module.equals("Combos")) { contenido.getChildren().add(new CombosPane()); return; }
+    if (module.equals("Atenciones")) { contenido.getChildren().add(new AtencionesCombosPane()); return; }
+    if (module.equals("Turnos")) { contenido.getChildren().add(new TurnosPane()); return; }
+    if (module.equals("Comisiones")) { contenido.getChildren().add(new ComisionesPane(f,t)); return; }
+    if (module.equals("Descuentos")) { contenido.getChildren().add(new DescuentosPane()); return; }
     if (Set.of(
             "Inventario",
             "Lotes",
@@ -217,7 +246,7 @@ public final class PanelController {
       Label hint = new Label("Informes desde datos persistentes · vista previa, impresión y PDF");
       hint.setWrapText(true);
       contenido.getChildren().add(hint);
-      for (String kind : List.of("Ventas", "Inventario", "Caja", "Clientes"))
+      for (String kind : (App.session.admin() ? List.of("Ventas", "Inventario", "Caja", "Clientes") : App.session.encargado() ? List.of("Ventas", "Inventario", "Caja", "Clientes") : List.of("Clientes")))
         contenido
             .getChildren()
             .add(
@@ -225,7 +254,7 @@ public final class PanelController {
                     "Ver reporte de " + kind,
                     () ->
                         App.work(
-                            () -> new EnterpriseService().report(App.session, kind, f, t),
+                            () -> new EnterpriseService().report(App.session, kind, App.session.encargado() && Set.of("Ventas", "Caja").contains(kind) ? LocalDate.now() : f, App.session.encargado() && Set.of("Ventas", "Caja").contains(kind) ? LocalDate.now() : t),
                             rows -> ReportPreview.open("Reporte de " + kind, rows),
                             mensaje)));
       contenido
@@ -256,7 +285,7 @@ public final class PanelController {
               Label value = new Label(d.values().get(i).toString());
               value.getStyleClass().add("kpi-value");
               VBox card = new VBox(8, label, value);
-              card.getStyleClass().add("card");
+              card.getStyleClass().addAll("card", "kpi-" + i);
               card.setPrefWidth(200);
               cards.getChildren().add(card);
             }
@@ -324,27 +353,49 @@ public final class PanelController {
           mensaje);
     } else {
       String selected = module;
+      String requestedSort = sortColumn;
+      boolean requestedDesc = sortDesc;
+      int requestedPage = page;
       App.work(
-          () -> App.service.page(App.session, selected, query, state, f, t, page * 30),
+          () -> App.service.page(App.session, selected, query, state, f, t, requestedPage * 30, requestedSort, requestedDesc),
           rows -> {
             if (current != generation) return;
             table = table(rows);
+            table.setSortPolicy(view -> true);
+            if (requestedSort != null) for (var column : table.getColumns()) {
+              if (requestedSort.equals(column.getUserData())) {
+                column.setSortType(requestedDesc ? TableColumn.SortType.DESCENDING : TableColumn.SortType.ASCENDING);
+                table.getSortOrder().setAll(column);
+                break;
+              }
+            }
+            table.setSortPolicy(view -> {
+              var order = view.getSortOrder();
+              String nextSort = order.isEmpty() ? null : (String) order.getFirst().getUserData();
+              boolean nextDesc = !order.isEmpty() && order.getFirst().getSortType() == TableColumn.SortType.DESCENDING;
+              if (Objects.equals(nextSort, sortColumn) && (nextSort == null || nextDesc == sortDesc)) return true;
+              sortColumn = nextSort;
+              sortDesc = !order.isEmpty() && order.getFirst().getSortType() == TableColumn.SortType.DESCENDING;
+              page = 0;
+              javafx.application.Platform.runLater(this::refresh);
+              return true;
+            });
             table.setPrefHeight(400);
             FlowPane actions = new FlowPane(8, 8);
             boolean editable =
                 selected.equals("Clientes") && !App.session.barbero()
-                    || selected.equals("Servicios") && App.session.admin()
+                    || selected.equals("Servicios") && App.session.supervisor()
                     || selected.equals("Citas") && !App.session.barbero()
-                    || selected.equals("Usuarios") && App.session.admin();
+                    || selected.equals("Usuarios") && App.session.supervisor();
             if (editable) {
-              actions
-                  .getChildren()
-                  .addAll(
-                      button("Crear", () -> edit(null)), button("Editar", () -> edit(selection())));
-              if (selected.equals("Clientes") || selected.equals("Servicios"))
+              if (!selected.equals("Servicios") || App.session.admin())
+                actions.getChildren().add(button("Crear", () -> edit(null)));
+              actions.getChildren().add(button("Editar", () -> edit(selection())));
+              if (selected.equals("Clientes") && App.session.supervisor() || selected.equals("Servicios") && App.session.admin())
                 actions.getChildren().add(button("Desactivar", this::delete));
             }
             if (selected.equals("Citas")) {
+              actions.getChildren().add(button("Iniciar atención", this::iniciarAtencion));
               actions.getChildren().add(button("Completar", () -> status(true)));
               if (!App.session.barbero())
                 actions
@@ -353,7 +404,7 @@ public final class PanelController {
                         button("Cancelar cita", () -> status(false)),
                         button("Registrar pago", this::pay));
             }
-            if (selected.equals("Usuarios"))
+            if (selected.equals("Usuarios") && App.session.admin())
               actions.getChildren().add(button("Restablecer 2FA", this::reset));
             TextField search = new TextField(query);
             search.setPromptText("Buscar mientras escribe…");
@@ -397,10 +448,10 @@ public final class PanelController {
             contenido
                 .getChildren()
                 .addAll(
-                    new HBox(10, search, statusFilter),
+                    new FlowPane(10, 8, search, statusFilter),
                     actions,
                     table,
-                    new HBox(12, previous, new Label("Página " + (page + 1)), next));
+                    new FlowPane(12, 8, previous, new Label("Página " + (page + 1)), next));
             adapt(root.getWidth());
           },
           mensaje);
@@ -413,6 +464,7 @@ public final class PanelController {
         && Set.of(
                 "Editar",
                 "Desactivar",
+                "Iniciar atención",
                 "Completar",
                 "Cancelar cita",
                 "Registrar pago",
@@ -437,6 +489,8 @@ public final class PanelController {
     for (String key : cols) {
       if (key.endsWith("_id")) continue;
       TableColumn<Map<String, Object>, String> c = new TableColumn<>(key.replace('_', ' '));
+      c.setUserData(key);
+      c.setSortable(OrdenPaginas.permite(module, key));
       c.setCellValueFactory(
           v -> new SimpleStringProperty(Objects.toString(v.getValue().get(key), "")));
       c.setPrefWidth(key.equals("fecha") ? 180 : 145);
@@ -503,6 +557,7 @@ public final class PanelController {
     a.getDialogPane()
         .getStylesheets()
         .add(getClass().getResource("/vistas/styles.css").toExternalForm());
+    edu.unev.barberia.ui.Tema.aplicar(a.getDialogPane());
     a.setHeaderText("Confirmar operación");
     return a.showAndWait().orElse(ButtonType.NO) == ButtonType.YES;
   }
@@ -542,6 +597,11 @@ public final class PanelController {
           },
           v -> refresh(),
           mensaje);
+  }
+
+  private void iniciarAtencion() {
+    long id=Store.id(selection(),"id");
+    App.work(() -> { App.service.iniciar(App.session,id); return true; }, v -> refresh(), mensaje);
   }
 
   private void reset() {

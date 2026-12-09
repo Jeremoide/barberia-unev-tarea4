@@ -15,3 +15,7 @@ CREATE TABLE IF NOT EXISTS pagos(id BIGINT AUTO_INCREMENT PRIMARY KEY,cita_id BI
 CREATE TABLE IF NOT EXISTS facturas(id BIGINT AUTO_INCREMENT PRIMARY KEY,numero VARCHAR(40) NOT NULL UNIQUE,cliente_id BIGINT NOT NULL,fecha_emision DATETIME,estado VARCHAR(12) NOT NULL DEFAULT 'BORRADOR' CHECK(estado IN ('BORRADOR','EMITIDA')),FOREIGN KEY(cliente_id) REFERENCES clientes(id));
 CREATE TABLE IF NOT EXISTS detalles_factura(id BIGINT AUTO_INCREMENT PRIMARY KEY,factura_id BIGINT NOT NULL,cita_id BIGINT NOT NULL UNIQUE,descripcion_servicio VARCHAR(150) NOT NULL,importe DECIMAL(10,2) NOT NULL CHECK(importe>0),FOREIGN KEY(factura_id) REFERENCES facturas(id) ON DELETE CASCADE,FOREIGN KEY(cita_id) REFERENCES citas(id));
 INSERT INTO roles(id,nombre) VALUES(1,'ADMINISTRADOR'),(2,'RECEPCIONISTA'),(3,'BARBERO') ON DUPLICATE KEY UPDATE nombre=VALUES(nombre);
+
+-- Rol adicional; conserva los identificadores ya ocupados.
+-- Agrega el rol sin cambiar cuentas existentes ni reasignar identificadores.
+INSERT INTO roles(id,nombre) SELECT COALESCE(MAX(id),0)+1,'ENCARGADO' FROM roles HAVING NOT EXISTS (SELECT 1 FROM roles WHERE nombre='ENCARGADO');

@@ -41,9 +41,14 @@ public final class EnterpriseService {
     if (n < 1 || n > 10000) throw new IllegalArgumentException("Cantidad entre 1 y 10,000.");
   }
 
-  private void access(Session s, boolean admin) throws Exception {
-    s.require(
-        admin ? new String[] {"ADMINISTRADOR"} : new String[] {"ADMINISTRADOR", "RECEPCIONISTA"});
+  void access(Session s, boolean admin) throws Exception {
+    autorizar(s, admin ? new String[] {"ADMINISTRADOR"} : new String[] {"ADMINISTRADOR", "ENCARGADO", "RECEPCIONISTA"});
+  }
+
+  void supervisor(Session s) throws Exception { autorizar(s, "ADMINISTRADOR", "ENCARGADO"); }
+
+  private void autorizar(Session s, String... roles) throws Exception {
+    s.require(roles);
     try (var c = Database.connection()) {
       var u =
           Store.one(
@@ -66,7 +71,7 @@ public final class EnterpriseService {
   }
 
   public void supplier(Session s, String name, String phone) throws Exception {
-    access(s, true);
+    supervisor(s);
     String n = BarberiaService.required(name, "Proveedor");
     if (phone == null || !phone.matches("[+0-9 ()-]{7,30}"))
       throw new IllegalArgumentException("Teléfono inválido.");
@@ -113,7 +118,7 @@ public final class EnterpriseService {
       int qty,
       BigDecimal cost)
       throws Exception {
-    access(s, true);
+    supervisor(s);
     quantity(qty);
     money(cost);
     String label = BarberiaService.required(lot, "Lote");
@@ -164,7 +169,7 @@ public final class EnterpriseService {
       if (Store.one(c, "SELECT id FROM cajas WHERE usuario_id=? AND cierre IS NULL", s.id())
           != null) throw new IllegalArgumentException("Ya tiene una caja abierta.");
       long id =
-          Store.insert(c, "INSERT INTO cajas(usuario_id,fondo) VALUES (?,?)", s.id(), opening);
+          Store.insert(c, "INSERT INTO cajas(usuario_id,fondo,apertura) VALUES (?,?,?)", s.id(), opening, LocalDateTime.now());
       audit(c, s, "APERTURA_CAJA", id);
       return id;
     });
@@ -197,6 +202,26 @@ public final class EnterpriseService {
     });
   }
 
+  /** Permite a un supervisor cerrar una caja abierta, dejando rastro del responsable. */
+  public BigDecimal closeBox(Session s, long boxId, BigDecimal counted) throws Exception {
+    supervisor(s);
+    money(counted);
+    return Store.tx(c -> {
+      var caja=Store.one(c,"SELECT * FROM cajas WHERE id=? FOR UPDATE",boxId);
+      if(caja==null || caja.get("cierre")!=null) throw new IllegalArgumentException("Seleccione una caja abierta.");
+      if(s.encargado()) {
+        Object apertura=caja.get("apertura");
+        LocalDate fecha=apertura instanceof LocalDateTime t ? t.toLocalDate() : ((java.sql.Timestamp)apertura).toLocalDateTime().toLocalDate();
+        if(!fecha.equals(LocalDate.now())) throw new SecurityException("El encargado solo puede cerrar cajas del día actual.");
+      }
+      var efectivo=Store.one(c,"SELECT COALESCE(SUM(importe),0) importe FROM movimientos_caja WHERE caja_id=? AND metodo='EFECTIVO'",boxId);
+      BigDecimal esperado=new BigDecimal(caja.get("fondo").toString()).add(new BigDecimal(efectivo.get("importe").toString()));
+      Store.update(c,"UPDATE cajas SET cierre=CURRENT_TIMESTAMP,esperado=?,contado=?,diferencia=? WHERE id=?",esperado,counted,counted.subtract(esperado),boxId);
+      audit(c,s,"CIERRE_CAJA_SUPERVISADO",boxId);
+      return counted.subtract(esperado);
+    });
+  }
+
   public long sell(
       Session s,
       long client,
@@ -207,6 +232,11 @@ public final class EnterpriseService {
       BigDecimal received,
       boolean redeem)
       throws Exception {
+    return sell(s,client,lines,discount,rate,method,received,redeem,null);
+  }
+
+  public long sell(Session s,long client,List<Line> lines,BigDecimal discount,BigDecimal rate,
+      String method,BigDecimal received,boolean redeem,Long autorizacion) throws Exception {
     access(s, false);
     if (lines == null || lines.isEmpty() || lines.size() > 100)
       throw new IllegalArgumentException("El carrito debe contener entre 1 y 100 productos.");
@@ -214,6 +244,11 @@ public final class EnterpriseService {
       throw new IllegalArgumentException("Método de pago inválido.");
     money(received);
     money(discount);
+    if (!s.supervisor() && discount.signum()>0 && autorizacion==null)
+      throw new SecurityException("El descuento requiere una autorización aprobada.");
+    if (rate == null) throw new IllegalArgumentException("Indique el porcentaje de impuesto.");
+    if (!s.admin() && rate.signum()!=0)
+      throw new SecurityException("El porcentaje de impuesto solo puede configurarlo un administrador.");
     return Store.tx(c -> {
       var b = box(c, s);
       long bid = Store.id(b, "id");
@@ -227,6 +262,7 @@ public final class EnterpriseService {
       }
       record Pick(long lot, int qty, BigDecimal price) {}
       List<Pick> picks = new ArrayList<>();
+      Map<Long,BigDecimal> preciosParaAprobacion=new TreeMap<>();
       BigDecimal subtotal = BigDecimal.ZERO;
       for (var entry : grouped.entrySet()) {
         quantity(entry.getValue());
@@ -236,6 +272,7 @@ public final class EnterpriseService {
         if (p == null) throw new IllegalArgumentException("Producto no disponible.");
         int remaining = entry.getValue();
         BigDecimal price = new BigDecimal(p.get("precio").toString());
+        preciosParaAprobacion.put(entry.getKey(),price);
         var lots =
             Store.query(
                 c,
@@ -252,6 +289,10 @@ public final class EnterpriseService {
           throw new IllegalArgumentException(
               "Existencias insuficientes o lotes vencidos: " + Store.text(p, "nombre"));
         subtotal = subtotal.add(price.multiply(BigDecimal.valueOf(entry.getValue())));
+      }
+      if (!s.supervisor() && discount.signum()>0) {
+        String huella=DescuentosService.firma(s.id(),client,discount,rate,method,redeem,grouped,preciosParaAprobacion);
+        DescuentosService.verificarAutorizacion(c,s,autorizacion,client,huella);
       }
       BigDecimal appliedDiscount = discount;
       var rule = Store.one(c, "SELECT * FROM reglas_puntos WHERE id=1");
@@ -328,6 +369,8 @@ public final class EnterpriseService {
             sale,
             -threshold,
             "CANJE");
+      if (!s.supervisor() && discount.signum()>0)
+        Store.update(c,"UPDATE solicitudes_descuento SET estado='CONSUMIDA',venta_id=? WHERE id=?",sale,autorizacion);
       audit(c, s, "VENTA", sale);
       return sale;
     });
@@ -340,6 +383,9 @@ public final class EnterpriseService {
       var v = Store.one(c, "SELECT * FROM ventas WHERE id=? FOR UPDATE", sale);
       if (v == null || !Store.text(v, "estado").equals("EMITIDA"))
         throw new IllegalArgumentException("Solo se anula una venta emitida una vez.");
+      if (Store.one(c, "SELECT id FROM ventas_combo_servicios WHERE venta_id=? AND estado<>'PENDIENTE' LIMIT 1 FOR UPDATE", sale)!=null)
+        throw new IllegalStateException("No se puede anular el combo después de iniciar un servicio.");
+      Store.update(c, "UPDATE ventas_combo_servicios SET estado='CANCELADO' WHERE venta_id=? AND estado='PENDIENTE'", sale);
       var b = Store.one(c, "SELECT * FROM cajas WHERE id=? FOR UPDATE", v.get("caja_id"));
       if (b.get("cierre") != null)
         throw new IllegalArgumentException("La caja ya cerró; no se modifica el arqueo histórico.");
@@ -515,7 +561,7 @@ public final class EnterpriseService {
                       "SELECT COUNT(*) n FROM recordatorios WHERE estado='PENDIENTE' AND"
                           + " fecha<CURRENT_TIMESTAMP")
                   .get("n"));
-      result.put(
+      if (s.supervisor()) result.put(
           "Ventas de hoy RD$",
           (Number)
               Store.one(
@@ -528,7 +574,7 @@ public final class EnterpriseService {
   }
 
   public List<BarberiaService.Option> catalog(Session s, String kind) throws Exception {
-    access(s, kind.equals("proveedores") || kind.equals("empleados"));
+    if (kind.equals("proveedores") || kind.equals("empleados")) supervisor(s); else access(s, false);
     String sql =
         switch (kind) {
           case "productos" ->
@@ -586,7 +632,7 @@ public final class EnterpriseService {
   }
 
   public void adjust(Session s, long lot, int counted, String reason) throws Exception {
-    access(s, true);
+    supervisor(s);
     String why = BarberiaService.required(reason, "Motivo");
     if (counted < 0 || counted > 10000)
       throw new IllegalArgumentException("Existencia entre 0 y 10,000.");
@@ -601,7 +647,7 @@ public final class EnterpriseService {
 
   public void shift(Session s, long employee, int day, LocalTime start, LocalTime end)
       throws Exception {
-    access(s, true);
+    supervisor(s);
     if (day < 1 || day > 7 || start == null || end == null || !end.isAfter(start))
       throw new IllegalArgumentException("Día entre 1 y 7, con hora final posterior a la inicial.");
     Store.tx(c -> {
@@ -642,32 +688,45 @@ public final class EnterpriseService {
       String state,
       LocalDate from,
       LocalDate to,
-      int offset)
+      int offset) throws Exception {
+    return page(s, module, search, state, from, to, offset, null, false);
+  }
+
+  public List<Map<String, Object>> page(
+      Session s, String module, String search, String state, LocalDate from, LocalDate to, int offset,
+      String orden, boolean descendente)
       throws Exception {
-    access(s, Set.of("Compras", "Proveedores", "Auditoría", "Equipo", "Horarios").contains(module));
+    if (module.equals("Auditoría")) access(s, true);
+    else if (Set.of("Compras", "Proveedores", "Equipo", "Horarios").contains(module)) supervisor(s);
+    else access(s, false);
+    if (s.encargado() && Set.of("Ventas", "Caja").contains(module)
+        && (!LocalDate.now().equals(from) || !LocalDate.now().equals(to)))
+      throw new SecurityException("El encargado solo consulta ventas y caja del día actual.");
     BarberiaService.range(from, to);
     if (offset < 0) throw new IllegalArgumentException("Página inválida.");
     String q = "%" + Objects.toString(search, "").trim() + "%";
     try (var c = Database.connection()) {
       return switch (module) {
         case "Equipo" ->
-            Store.query(
+            OrdenPaginas.consultar(
                 c,
                 "SELECT e.id,e.nombre,e.especialidad,u.usuario,u.activo FROM empleados e JOIN"
                     + " usuarios u ON u.id=e.usuario_id WHERE e.nombre LIKE ? ORDER BY e.nombre"
                     + " LIMIT 30 OFFSET ?",
+                module, orden, descendente,
                 q,
                 offset);
         case "Horarios" ->
-            Store.query(
+            OrdenPaginas.consultar(
                 c,
                 "SELECT h.id,e.nombre,h.dia_semana,h.hora_inicio,h.hora_fin FROM horarios_trabajo h"
                     + " JOIN empleados e ON e.id=h.empleado_id WHERE e.nombre LIKE ? ORDER BY"
                     + " e.nombre,h.dia_semana LIMIT 30 OFFSET ?",
+                module, orden, descendente,
                 q,
                 offset);
         case "Inventario" ->
-            Store.query(
+            OrdenPaginas.consultar(
                 c,
                 "SELECT p.id,p.codigo,p.nombre,p.categoria,p.precio,p.minimo,COALESCE(SUM(CASE WHEN"
                     + " l.vencimiento>=CURRENT_DATE THEN l.cantidad ELSE 0 END),0)"
@@ -677,18 +736,20 @@ public final class EnterpriseService {
                     + " OR p.categoria LIKE ?) GROUP BY"
                     + " p.id,p.codigo,p.nombre,p.categoria,p.precio,p.minimo ORDER BY p.nombre"
                     + " LIMIT 30 OFFSET ?",
+                module, orden, descendente,
                 q,
                 q,
                 q,
                 offset);
         case "Lotes" ->
-            Store.query(
+            OrdenPaginas.consultar(
                 c,
                 "SELECT l.id,p.nombre producto,l.codigo,l.vencimiento,l.costo,l.cantidad FROM lotes"
                     + " l JOIN productos p ON p.id=l.producto_id WHERE (p.nombre LIKE ? OR l.codigo"
                     + " LIKE ?) AND (?='TODOS' OR (?='VENCIDO' AND l.vencimiento<CURRENT_DATE) OR"
                     + " (?='VIGENTE' AND l.vencimiento>=CURRENT_DATE)) ORDER BY l.vencimiento,l.id"
                     + " LIMIT 30 OFFSET ?",
+                module, orden, descendente,
                 q,
                 q,
                 state,
@@ -696,60 +757,67 @@ public final class EnterpriseService {
                 state,
                 offset);
         case "Proveedores" ->
-            Store.query(
+            OrdenPaginas.consultar(
                 c,
                 "SELECT id,nombre,telefono,activo FROM proveedores WHERE nombre LIKE ? ORDER BY"
                     + " nombre LIMIT 30 OFFSET ?",
+                module, orden, descendente,
                 q,
                 offset);
         case "Compras" ->
-            Store.query(
+            OrdenPaginas.consultar(
                 c,
                 "SELECT co.id,p.nombre proveedor,co.fecha,co.total FROM compras co JOIN proveedores"
                     + " p ON p.id=co.proveedor_id WHERE p.nombre LIKE ? AND co.fecha>=? AND"
                     + " co.fecha<? ORDER BY co.id DESC LIMIT 30 OFFSET ?",
+                module, orden, descendente,
                 q,
                 from.atStartOfDay(),
                 to.plusDays(1).atStartOfDay(),
                 offset);
         case "Ventas" ->
-            Store.query(
+            OrdenPaginas.consultar(
                 c,
                 "SELECT v.id,v.numero,l.nombre"
                     + " cliente,v.fecha,v.subtotal,v.descuento,v.impuesto,v.total,v.metodo,v.cambio,v.estado"
                     + " FROM ventas v JOIN clientes l ON l.id=v.cliente_id WHERE (v.numero LIKE ?"
                     + " OR l.nombre LIKE ?) AND (?='TODOS' OR v.estado=?) AND v.fecha>=? AND"
-                    + " v.fecha<? ORDER BY v.id DESC LIMIT 30 OFFSET ?",
+                    + " v.fecha<? AND (?=1 OR v.usuario_id=?) ORDER BY v.id DESC LIMIT 30 OFFSET ?",
+                module, orden, descendente,
                 q,
                 q,
                 state,
                 state,
                 from.atStartOfDay(),
                 to.plusDays(1).atStartOfDay(),
+                s.supervisor() ? 1 : 0,
+                s.id(),
                 offset);
         case "Caja" ->
-            Store.query(
+            OrdenPaginas.consultar(
                 c,
                 "SELECT id,usuario_id,apertura,cierre,fondo,esperado,contado,diferencia FROM cajas"
                     + " WHERE (?=1 OR usuario_id=?) AND apertura>=? AND apertura<? ORDER BY id DESC"
                     + " LIMIT 30 OFFSET ?",
-                s.admin() ? 1 : 0,
+                module, orden, descendente,
+                s.supervisor() ? 1 : 0,
                 s.id(),
                 from.atStartOfDay(),
                 to.plusDays(1).atStartOfDay(),
                 offset);
         case "Fidelización" ->
-            Store.query(
+            OrdenPaginas.consultar(
                 c,
                 "SELECT l.id,l.nombre,COALESCE(SUM(p.valor),0) puntos,CASE WHEN"
                     + " COALESCE(SUM(p.valor),0)>=100 THEN 'ORO' WHEN COALESCE(SUM(p.valor),0)>=30"
                     + " THEN 'PLATA' ELSE 'BRONCE' END nivel FROM clientes l LEFT JOIN puntos p ON"
                     + " p.cliente_id=l.id WHERE l.activo=1 AND l.nombre LIKE ? GROUP BY"
                     + " l.id,l.nombre ORDER BY puntos DESC LIMIT 30 OFFSET ?",
+                module, orden, descendente,
                 q,
                 offset);
         case "Recordatorios" ->
-            Store.query(
+            OrdenPaginas.consultar(
                 c,
                 "SELECT r.id,l.nombre"
                     + " cliente,r.titulo,r.categoria,r.prioridad,r.fecha,r.repetir_dias,r.estado"
@@ -757,6 +825,7 @@ public final class EnterpriseService {
                     + " LIKE ? OR l.nombre LIKE ? OR r.categoria LIKE ?) AND (?='TODOS' OR"
                     + " r.estado=?) AND r.fecha>=? AND r.fecha<? ORDER BY r.fecha LIMIT 30 OFFSET"
                     + " ?",
+                module, orden, descendente,
                 q,
                 q,
                 q,
@@ -766,11 +835,12 @@ public final class EnterpriseService {
                 to.plusDays(1).atStartOfDay(),
                 offset);
         case "Auditoría" ->
-            Store.query(
+            OrdenPaginas.consultar(
                 c,
                 "SELECT a.id,u.usuario,a.accion,a.referencia,a.fecha FROM auditoria a JOIN usuarios"
                     + " u ON u.id=a.usuario_id WHERE (a.accion LIKE ? OR u.usuario LIKE ?) AND"
                     + " a.fecha>=? AND a.fecha<? ORDER BY a.id DESC LIMIT 30 OFFSET ?",
+                module, orden, descendente,
                 q,
                 q,
                 from.atStartOfDay(),
@@ -785,6 +855,11 @@ public final class EnterpriseService {
       throws Exception {
     access(s, false);
     BarberiaService.range(from, to);
+    if (!s.supervisor() && kind.equals("Inventario")) throw new SecurityException("Este reporte está restringido.");
+    if (!s.admin() && (kind.equals("Ventas") || kind.equals("Caja"))) {
+      if (!s.encargado() || !LocalDate.now().equals(from) || !LocalDate.now().equals(to))
+        throw new SecurityException("Este reporte financiero está restringido.");
+    }
     try (var c = Database.connection()) {
       return switch (kind) {
         case "Ventas" ->
@@ -811,7 +886,7 @@ public final class EnterpriseService {
                     + " c.apertura<? AND (?=1 OR c.usuario_id=?) ORDER BY c.id",
                 from.atStartOfDay(),
                 to.plusDays(1).atStartOfDay(),
-                s.admin() ? 1 : 0,
+                s.supervisor() ? 1 : 0,
                 s.id());
         case "Clientes" ->
             Store.query(
@@ -827,14 +902,16 @@ public final class EnterpriseService {
   public List<Map<String, Object>> invoice(Session s, long id) throws Exception {
     access(s, false);
     try (var c = Database.connection()) {
-      return Store.query(
+      var result = new java.util.ArrayList<>(Store.query(
           c,
           "SELECT v.numero,v.fecha,c.nombre cliente,p.nombre"
               + " producto,d.cantidad,d.precio,v.descuento,v.impuesto,v.total,v.metodo,v.recibido,v.cambio,v.estado"
               + " FROM ventas v JOIN clientes c ON c.id=v.cliente_id JOIN venta_detalles d ON"
               + " d.venta_id=v.id JOIN lotes l ON l.id=d.lote_id JOIN productos p ON"
-              + " p.id=l.producto_id WHERE v.id=?",
-          id);
+              + " p.id=l.producto_id WHERE v.id=? AND (?=1 OR v.usuario_id=?) AND (?=0 OR DATE(v.fecha)=CURRENT_DATE)",
+          id, s.supervisor() ? 1 : 0, s.id(), s.encargado() ? 1 : 0));
+      result.addAll(Store.query(c, "SELECT v.numero,v.fecha,c.nombre cliente,CONCAT('Servicio: ',sv.nombre) producto,d.cantidad,d.precio_lista precio,v.descuento,v.impuesto,v.total,v.metodo,v.recibido,v.cambio,v.estado FROM ventas v JOIN clientes c ON c.id=v.cliente_id JOIN ventas_combo_servicios d ON d.venta_id=v.id JOIN servicios sv ON sv.id=d.servicio_id WHERE v.id=? AND (?=1 OR v.usuario_id=?) AND (?=0 OR DATE(v.fecha)=CURRENT_DATE)", id,s.supervisor()?1:0,s.id(),s.encargado()?1:0));
+      return result;
     }
   }
 }

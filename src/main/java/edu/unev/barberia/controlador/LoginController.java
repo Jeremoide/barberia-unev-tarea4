@@ -9,7 +9,10 @@ public final class LoginController {
   @FXML private TextField usuario;
   @FXML private PasswordField clave;
   @FXML private Label mensaje;
-  @FXML private Button iniciar;
+  @FXML private Button iniciar, tema;
+
+  @FXML private void initialize() { tema.setText(edu.unev.barberia.ui.Tema.textoBoton()); }
+  @FXML private void cambiarTema() { edu.unev.barberia.ui.Tema.alternar(tema.getScene()); tema.setText(edu.unev.barberia.ui.Tema.textoBoton()); }
 
   @FXML
   private void login() {

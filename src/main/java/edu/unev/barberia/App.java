@@ -39,7 +39,7 @@ public class App extends Application {
     fh.setFormatter(new SimpleFormatter());
     LOG.addHandler(fh);
     auth = new AuthService();
-    stage.setTitle("Barbería UNEV · 3.0");
+    stage.setTitle("FadeFlow");
     show("login");
     stage.show();
   }
@@ -50,6 +50,9 @@ public class App extends Application {
       Parent root = loader.load();
       Scene scene =
           new Scene(root, name.equals("panel") ? 1180 : 480, name.equals("panel") ? 760 : 650);
+      edu.unev.barberia.ui.Tema.aplicar(root);
+      edu.unev.barberia.ui.Movimiento.instalar(scene);
+      edu.unev.barberia.ui.Movimiento.aparecer(root);
       scene.getStylesheets().add(App.class.getResource("/vistas/styles.css").toExternalForm());
       window.setScene(scene);
       window.setMinWidth(360);

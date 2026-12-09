@@ -1,4 +1,4 @@
--- Migración aditiva 3.0: importar después del esquema y los datos demo.
+-- Migración aditiva 3.0: importar después del esquema base.
 DELIMITER $$
 DROP PROCEDURE IF EXISTS migrar_v3$$
 CREATE PROCEDURE migrar_v3()
@@ -13,6 +13,7 @@ END$$
 CALL migrar_v3()$$
 DROP PROCEDURE migrar_v3$$
 DELIMITER ;
+INSERT IGNORE INTO categorias_servicio(nombre,descripcion) VALUES ('General','Servicios generales');
 CREATE TABLE IF NOT EXISTS auditoria(id BIGINT AUTO_INCREMENT PRIMARY KEY,usuario_id BIGINT NOT NULL,accion VARCHAR(60) NOT NULL,referencia VARCHAR(150) NOT NULL,fecha DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(usuario_id) REFERENCES usuarios(id),INDEX ix_auditoria_fecha(fecha));
 CREATE TABLE IF NOT EXISTS proveedores(id BIGINT AUTO_INCREMENT PRIMARY KEY,nombre VARCHAR(150) NOT NULL UNIQUE,telefono VARCHAR(30) NOT NULL,activo BOOLEAN NOT NULL DEFAULT TRUE);
 CREATE TABLE IF NOT EXISTS productos(id BIGINT AUTO_INCREMENT PRIMARY KEY,codigo VARCHAR(40) NOT NULL UNIQUE,nombre VARCHAR(150) NOT NULL,categoria VARCHAR(80) NOT NULL,precio DECIMAL(12,2) NOT NULL CHECK(precio>0),minimo INT NOT NULL DEFAULT 3 CHECK(minimo>=0),activo BOOLEAN NOT NULL DEFAULT TRUE);

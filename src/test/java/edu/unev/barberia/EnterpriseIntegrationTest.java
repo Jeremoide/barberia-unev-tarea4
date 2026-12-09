@@ -33,21 +33,21 @@ class EnterpriseIntegrationTest {
   @BeforeAll
   static void start() throws Exception {
     try (var c = Database.connection()) {
-      var u = Store.one(c, "SELECT * FROM usuarios WHERE usuario='admin.demo'");
+      var u = Store.one(c, "SELECT * FROM usuarios WHERE usuario='admin.prueba'");
       admin =
           new Session(
               Store.id(u, "id"),
               "Prueba",
-              "admin.demo",
+              "admin.prueba",
               "ADMINISTRADOR",
               0,
               Instant.now().plusSeconds(3600));
-      u = Store.one(c, "SELECT * FROM usuarios WHERE usuario='barbero.demo'");
+      u = Store.one(c, "SELECT * FROM usuarios WHERE usuario='barbero.prueba'");
       barber =
           new Session(
               Store.id(u, "id"),
               "Prueba",
-              "barbero.demo",
+              "barbero.prueba",
               "BARBERO",
               1,
               Instant.now().plusSeconds(3600));

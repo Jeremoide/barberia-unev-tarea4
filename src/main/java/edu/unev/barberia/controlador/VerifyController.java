@@ -29,11 +29,11 @@ public final class VerifyController {
     if (ch.enroll()) {
       secreto.setText(ch.secret());
       String uri =
-          "otpauth://totp/BarberiaUNEV:"
+          "otpauth://totp/FadeFlow:"
               + java.net.URLEncoder.encode(ch.usuario(), java.nio.charset.StandardCharsets.UTF_8)
               + "?secret="
               + ch.secret()
-              + "&issuer=BarberiaUNEV&algorithm=SHA1&digits=6&period=30";
+              + "&issuer=FadeFlow&algorithm=SHA1&digits=6&period=30";
       var bits = new QRCodeWriter().encode(uri, BarcodeFormat.QR_CODE, 220, 220);
       qr.setImage(
           SwingFXUtils.toFXImage(

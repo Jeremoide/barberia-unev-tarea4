@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS solicitudes_descuento (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ solicitante_id BIGINT NOT NULL,
+ cliente_id BIGINT NOT NULL,
+ monto DECIMAL(12,2) NOT NULL CHECK(monto>0),
+ subtotal DECIMAL(12,2) NOT NULL CHECK(subtotal>0),
+ huella CHAR(64) NOT NULL,
+ detalle TEXT NOT NULL,
+ estado VARCHAR(16) NOT NULL DEFAULT 'PENDIENTE' CHECK(estado IN ('PENDIENTE','APROBADA','RECHAZADA','CONSUMIDA')),
+ creado DATETIME NOT NULL,
+ expira DATETIME NOT NULL,
+ aprobador_id BIGINT NULL,
+ resuelto DATETIME NULL,
+ venta_id BIGINT NULL UNIQUE,
+ FOREIGN KEY(solicitante_id) REFERENCES usuarios(id),
+ FOREIGN KEY(cliente_id) REFERENCES clientes(id),
+ FOREIGN KEY(aprobador_id) REFERENCES usuarios(id),
+ FOREIGN KEY(venta_id) REFERENCES ventas(id),
+ INDEX ix_descuentos_estado(estado,creado)
+) ENGINE=InnoDB;

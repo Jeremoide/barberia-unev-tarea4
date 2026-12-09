@@ -23,3 +23,6 @@ backups/
 
 __pycache__/
 *.pyc
+
+# Estado privado de FadeFlow
+.fadeflow/

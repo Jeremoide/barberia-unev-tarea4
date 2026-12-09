@@ -9,7 +9,7 @@ import java.util.*;
 public final class PdfReport {
   public static List<String> lines(String title, List<Map<String, Object>> rows) {
     List<String> out = new ArrayList<>();
-    out.add("BARBERÍA UNEV 3.0 · " + title);
+    out.add("FadeFlow · " + title);
     out.add("Generado: " + java.time.LocalDateTime.now().withNano(0));
     out.add("");
     if (rows.isEmpty()) out.add("Sin registros para los filtros seleccionados.");

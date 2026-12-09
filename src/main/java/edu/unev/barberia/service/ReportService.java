@@ -11,7 +11,7 @@ public final class ReportService {
     var rows = new BarberiaService().report(s, from, to);
     try (var book = new XSSFWorkbook()) {
       var sheet = book.createSheet("Reporte");
-      sheet.createRow(0).createCell(0).setCellValue("Barbería UNEV · Reporte de citas");
+      sheet.createRow(0).createCell(0).setCellValue("FadeFlow · Reporte de citas");
       sheet
           .createRow(1)
           .createCell(0)
@@ -25,7 +25,7 @@ public final class ReportService {
       sheet.createRow(2).createCell(0).setCellValue("Desde " + from + " hasta " + to);
       List<String> cols =
           rows.isEmpty()
-              ? (s.barbero()
+              ? (!s.admin()
                   ? List.of("fecha", "servicio", "estado")
                   : List.of("fecha", "cliente", "barbero", "servicio", "estado", "cobrado"))
               : new ArrayList<>(rows.getFirst().keySet());

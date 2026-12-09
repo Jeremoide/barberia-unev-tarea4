@@ -30,10 +30,10 @@ public final class BarberiaService {
       var u =
           Store.one(
               c,
-              "SELECT u.activo,r.nombre rol FROM usuarios u JOIN roles r ON r.id=u.rol_id WHERE"
+              "SELECT u.activo,r.nombre rol,COALESCE(e.id,0) empleado FROM usuarios u JOIN roles r ON r.id=u.rol_id LEFT JOIN empleados e ON e.usuario_id=u.id WHERE"
                   + " u.id=?",
               s.id());
-      if (u == null || !Store.yes(u, "activo") || !Store.text(u, "rol").equals(s.rol()))
+      if (u == null || !Store.yes(u, "activo") || !Store.text(u, "rol").equals(s.rol()) || s.barbero() && Store.id(u,"empleado")!=s.empleado())
         throw new SecurityException("La cuenta cambió. Inicie sesión de nuevo.");
     }
   }
@@ -55,7 +55,7 @@ public final class BarberiaService {
 
   public List<Map<String, Object>> list(Session s, String module, LocalDate from, LocalDate to)
       throws Exception {
-    check(s, "ADMINISTRADOR", "RECEPCIONISTA", "BARBERO");
+    check(s, "ADMINISTRADOR", "ENCARGADO", "RECEPCIONISTA", "BARBERO");
     range(from, to);
     try (var c = Database.connection()) {
       return switch (module) {
@@ -83,7 +83,7 @@ public final class BarberiaService {
                     + " ORDER BY c.fecha DESC",
                 scoped(s, from.atStartOfDay(), to.plusDays(1).atStartOfDay()));
         case "Usuarios" -> {
-          s.require("ADMINISTRADOR");
+          s.require("ADMINISTRADOR", "ENCARGADO");
           yield Store.query(
               c,
               "SELECT u.id,u.nombre,u.usuario,u.correo,u.rol_id,r.nombre"
@@ -112,37 +112,45 @@ public final class BarberiaService {
       String state,
       LocalDate from,
       LocalDate to,
-      int offset)
+      int offset) throws Exception {
+    return page(s, module, query, state, from, to, offset, null, false);
+  }
+
+  public List<Map<String, Object>> page(
+      Session s, String module, String query, String state, LocalDate from, LocalDate to, int offset,
+      String orden, boolean descendente)
       throws Exception {
-    check(s, "ADMINISTRADOR", "RECEPCIONISTA", "BARBERO");
+    check(s, "ADMINISTRADOR", "ENCARGADO", "RECEPCIONISTA", "BARBERO");
     range(from, to);
     if (offset < 0) throw new IllegalArgumentException("Página inválida.");
     String q = "%" + Objects.toString(query, "").trim() + "%";
     try (var c = Database.connection()) {
       return switch (module) {
         case "Clientes" -> {
-          s.require("ADMINISTRADOR", "RECEPCIONISTA");
-          yield Store.query(
+          s.require("ADMINISTRADOR", "ENCARGADO", "RECEPCIONISTA");
+          yield OrdenPaginas.consultar(
               c,
               "SELECT id,nombre,telefono,correo FROM clientes WHERE activo=1 AND (nombre LIKE ? OR"
                   + " telefono LIKE ? OR correo LIKE ?) ORDER BY nombre LIMIT 30 OFFSET ?",
+              module, orden, descendente,
               q,
               q,
               q,
               offset);
         }
         case "Servicios" ->
-            Store.query(
+            OrdenPaginas.consultar(
                 c,
                 "SELECT s.id,s.nombre,s.precio,s.duracion_minutos duracion,s.categoria_id,g.nombre"
                     + " categoria FROM servicios s JOIN categorias_servicio g ON"
                     + " g.id=s.categoria_id WHERE s.activo=1 AND (s.nombre LIKE ? OR g.nombre LIKE"
                     + " ?) ORDER BY s.nombre LIMIT 30 OFFSET ?",
+                module, orden, descendente,
                 q,
                 q,
                 offset);
         case "Citas" ->
-            Store.query(
+            OrdenPaginas.consultar(
                 c,
                 "SELECT c.id,c.cliente_id,c.empleado_id,c.servicio_id,l.nombre cliente,e.nombre"
                     + " barbero,v.nombre servicio,c.fecha,c.estado,c.precio_acordado precio FROM"
@@ -151,6 +159,7 @@ public final class BarberiaService {
                     + " AND c.fecha<? AND (l.nombre LIKE ? OR e.nombre LIKE ? OR v.nombre LIKE ?)"
                     + " AND (?='TODOS' OR c.estado=?) AND (?=1 OR c.empleado_id=?) ORDER BY c.fecha"
                     + " DESC LIMIT 30 OFFSET ?",
+                module, orden, descendente,
                 from.atStartOfDay(),
                 to.plusDays(1).atStartOfDay(),
                 q,
@@ -162,23 +171,25 @@ public final class BarberiaService {
                 s.empleado(),
                 offset);
         case "Usuarios" -> {
-          s.require("ADMINISTRADOR");
-          yield Store.query(
+          s.require("ADMINISTRADOR", "ENCARGADO");
+          yield OrdenPaginas.consultar(
               c,
               "SELECT u.id,u.nombre,u.usuario,u.correo,u.rol_id,r.nombre"
                   + " rol,u.activo,COALESCE(t.habilitado,0) doble_factor FROM usuarios u JOIN roles"
                   + " r ON r.id=u.rol_id LEFT JOIN usuario_2fa t ON t.usuario_id=u.id WHERE"
                   + " u.nombre LIKE ? OR u.usuario LIKE ? ORDER BY u.nombre LIMIT 30 OFFSET ?",
+              module, orden, descendente,
               q,
               q,
               offset);
         }
         case "Accesos" -> {
           s.require("ADMINISTRADOR");
-          yield Store.query(
+          yield OrdenPaginas.consultar(
               c,
               "SELECT id,usuario,fecha,resultado FROM acceso_log WHERE fecha>=? AND fecha<? AND"
                   + " (usuario LIKE ? OR resultado LIKE ?) ORDER BY id DESC LIMIT 30 OFFSET ?",
+              module, orden, descendente,
               from.atStartOfDay(),
               to.plusDays(1).atStartOfDay(),
               q,
@@ -191,7 +202,7 @@ public final class BarberiaService {
   }
 
   public List<Option> options(Session s, String module) throws Exception {
-    check(s, "ADMINISTRADOR", "RECEPCIONISTA", "BARBERO");
+    check(s, "ADMINISTRADOR", "ENCARGADO", "RECEPCIONISTA", "BARBERO");
     try (var c = Database.connection()) {
       List<Map<String, Object>> rows =
           switch (module) {
@@ -208,8 +219,8 @@ public final class BarberiaService {
             case "servicios" ->
                 Store.query(c, "SELECT id,nombre FROM servicios WHERE activo=1 ORDER BY nombre");
             case "roles" -> {
-              s.require("ADMINISTRADOR");
-              yield Store.query(c, "SELECT id,nombre FROM roles ORDER BY id");
+              s.require("ADMINISTRADOR", "ENCARGADO");
+              yield Store.query(c, s.admin() ? "SELECT id,nombre FROM roles ORDER BY id" : "SELECT id,nombre FROM roles WHERE nombre<>'ADMINISTRADOR' ORDER BY id");
             }
             default -> throw new IllegalArgumentException("Catálogo desconocido.");
           };
@@ -220,7 +231,7 @@ public final class BarberiaService {
   }
 
   public void client(Session s, long id, String name, String phone, String email) throws Exception {
-    check(s, "ADMINISTRADOR", "RECEPCIONISTA");
+    check(s, "ADMINISTRADOR", "ENCARGADO", "RECEPCIONISTA");
     name = required(name, "Nombre");
     phone = required(phone, "Teléfono");
     if (!phone.matches("[+0-9 ()-]{7,30}"))
@@ -252,13 +263,20 @@ public final class BarberiaService {
 
   public void service(Session s, long id, String name, BigDecimal price, int minutes, long category)
       throws Exception {
-    check(s, "ADMINISTRADOR");
+    check(s, "ADMINISTRADOR", "ENCARGADO");
     name = required(name, "Nombre");
     if (price == null || price.signum() <= 0 || price.scale() > 2 || minutes < 5 || minutes > 480)
       throw new IllegalArgumentException(
           "Precio positivo con dos decimales y duración entre 5 y 480 minutos.");
     final String validatedName = name;
     Store.tx(c -> {
+      if (s.encargado()) {
+        if (id == 0) throw new SecurityException("Solo un administrador puede fijar precios iniciales.");
+        var existente=Store.one(c,"SELECT precio FROM servicios WHERE id=? FOR UPDATE",id);
+        if (existente==null) throw new IllegalArgumentException("Servicio inexistente.");
+        if (new BigDecimal(existente.get("precio").toString()).compareTo(price)!=0)
+          throw new SecurityException("Solo un administrador puede modificar precios.");
+      }
       if (id == 0)
         Store.insert(
             c,
@@ -282,7 +300,7 @@ public final class BarberiaService {
   }
 
   public void delete(Session s, String module, long id) throws Exception {
-    if (module.equals("Clientes")) check(s, "ADMINISTRADOR", "RECEPCIONISTA");
+    if (module.equals("Clientes")) check(s, "ADMINISTRADOR", "ENCARGADO");
     else check(s, "ADMINISTRADOR");
     String sql =
         switch (module) {
@@ -302,7 +320,7 @@ public final class BarberiaService {
   public void appointment(
       Session s, long id, long client, long employee, long service, LocalDateTime date)
       throws Exception {
-    check(s, "ADMINISTRADOR", "RECEPCIONISTA");
+    check(s, "ADMINISTRADOR", "ENCARGADO", "RECEPCIONISTA");
     if (date == null || !date.isAfter(LocalDateTime.now()))
       throw new IllegalArgumentException("Use una fecha y hora futuras.");
     Store.tx(c -> {
@@ -314,8 +332,8 @@ public final class BarberiaService {
       if (serv == null) throw new IllegalArgumentException("Servicio inexistente.");
       long mins = Store.id(serv, "duracion_minutos");
       if (id != 0) {
-        var prev = Store.one(c, "SELECT estado FROM citas WHERE id=? FOR UPDATE", id);
-        if (prev == null || !Store.text(prev, "estado").equals("PENDIENTE"))
+        var prev = Store.one(c, "SELECT estado,inicio_servicio FROM citas WHERE id=? FOR UPDATE", id);
+        if (prev == null || !Store.text(prev, "estado").equals("PENDIENTE") || prev.get("inicio_servicio")!=null)
           throw new IllegalArgumentException("Solo se editan citas pendientes.");
       }
       LocalDateTime end = date.plusMinutes(mins);
@@ -377,24 +395,47 @@ public final class BarberiaService {
     });
   }
 
+  /** Inicia una atención una sola vez y limita al barbero a su propia agenda. */
+  public void iniciar(Session s, long id) throws Exception {
+    check(s, "ADMINISTRADOR", "ENCARGADO", "RECEPCIONISTA", "BARBERO");
+    Store.tx(c -> {
+      var inicial=Store.one(c,"SELECT empleado_id FROM citas WHERE id=?",id);
+      if(inicial==null)throw new IllegalArgumentException("Cita inexistente.");
+      long empleado=Store.id(inicial,"empleado_id");
+      Store.one(c,"SELECT id FROM empleados WHERE id=? FOR UPDATE",empleado);
+      var cita=Store.one(c,"SELECT * FROM citas WHERE id=? FOR UPDATE",id);
+      if(cita==null || Store.id(cita,"empleado_id")!=empleado || !Store.text(cita,"estado").equals("PENDIENTE") || cita.get("inicio_servicio")!=null)
+        throw new IllegalArgumentException("La atención ya comenzó o no está pendiente.");
+      if(s.barbero() && empleado!=s.empleado()) throw new SecurityException("Solo puede iniciar sus propias citas.");
+      if(Store.one(c,"SELECT id FROM citas WHERE empleado_id=? AND id<>? AND estado='PENDIENTE' AND inicio_servicio IS NOT NULL LIMIT 1",empleado,id)!=null)
+        throw new IllegalStateException("El barbero ya tiene una atención en curso.");
+      if(Store.one(c,"SELECT id FROM ventas_combo_servicios WHERE empleado_id=? AND estado='EN_CURSO' LIMIT 1",empleado)!=null)throw new IllegalStateException("El barbero ya tiene una atención de combo en curso.");
+      Store.update(c,"UPDATE citas SET inicio_servicio=? WHERE id=?",LocalDateTime.now(),id);
+      Store.update(c,"UPDATE turnos SET estado='EN_CURSO' WHERE cita_id=? AND estado='EN_ESPERA'",id);
+      EnterpriseService.audit(c,s,"CITA_INICIADA",id);
+      return null;
+    });
+  }
+
   public void status(Session s, long id, boolean complete) throws Exception {
-    if (complete) check(s, "ADMINISTRADOR", "RECEPCIONISTA", "BARBERO");
-    else check(s, "ADMINISTRADOR", "RECEPCIONISTA");
+    if (complete) check(s, "ADMINISTRADOR", "ENCARGADO", "RECEPCIONISTA", "BARBERO");
+    else check(s, "ADMINISTRADOR", "ENCARGADO", "RECEPCIONISTA");
     Store.tx(c -> {
       var row = Store.one(c, "SELECT * FROM citas WHERE id=? FOR UPDATE", id);
       if (row == null || !Store.text(row, "estado").equals("PENDIENTE"))
         throw new IllegalArgumentException("La cita ya no está pendiente.");
       if (s.barbero() && Store.id(row, "empleado_id") != s.empleado())
         throw new SecurityException("Solo puede completar sus propias citas.");
-      Store.update(
-          c, "UPDATE citas SET estado=? WHERE id=?", complete ? "COMPLETADA" : "CANCELADA", id);
+      if(complete && row.get("inicio_servicio")==null) throw new IllegalStateException("Inicie la atención antes de completarla.");
+      Store.update(c, "UPDATE citas SET estado=?,fin_servicio=? WHERE id=?", complete ? "COMPLETADA" : "CANCELADA", complete ? LocalDateTime.now() : null, id);
+      Store.update(c, "UPDATE turnos SET estado=? WHERE cita_id=? AND estado IN ('EN_ESPERA','EN_CURSO')", complete ? "COMPLETADO" : "CANCELADO", id);
       EnterpriseService.audit(c, s, complete ? "CITA_COMPLETADA" : "CITA_CANCELADA", id);
       return null;
     });
   }
 
   public void pay(Session s, long id) throws Exception {
-    check(s, "ADMINISTRADOR", "RECEPCIONISTA");
+    check(s, "ADMINISTRADOR", "ENCARGADO", "RECEPCIONISTA");
     Store.tx(c -> {
       var box =
           Store.one(
@@ -405,11 +446,15 @@ public final class BarberiaService {
         throw new IllegalArgumentException("Complete la cita antes de cobrar.");
       if (Store.one(c, "SELECT id FROM pagos WHERE cita_id=?", id) != null)
         throw new IllegalArgumentException("La cita ya fue pagada.");
-      Store.insert(
-          c,
-          "INSERT INTO pagos(cita_id,monto,fecha) VALUES (?,?,CURRENT_TIMESTAMP)",
-          id,
-          row.get("precio_acordado"));
+      long empleado=Store.id(row,"empleado_id");
+      Store.one(c,"SELECT id FROM empleados WHERE id=? FOR UPDATE",empleado);
+      var configuracion=Store.one(c,"SELECT porcentaje FROM comision_por_barbero WHERE empleado_id=?",empleado);
+      BigDecimal porcentaje=configuracion==null ? BigDecimal.ZERO : new BigDecimal(configuracion.get("porcentaje").toString());
+      BigDecimal base=new BigDecimal(row.get("precio_acordado").toString());
+      BigDecimal importe=base.multiply(porcentaje).divide(new BigDecimal("100"),2,java.math.RoundingMode.HALF_UP);
+      LocalDateTime cobrado=LocalDateTime.now();
+      long pago=Store.insert(c,"INSERT INTO pagos(cita_id,monto,fecha) VALUES (?,?,?)",id,base,cobrado);
+      Store.insert(c,"INSERT INTO comisiones(pago_id,empleado_id,base,porcentaje,importe,fecha) VALUES (?,?,?,?,?,?)",pago,empleado,base,porcentaje,importe,cobrado);
       long fact =
           Store.insert(
               c,
@@ -463,7 +508,7 @@ public final class BarberiaService {
       long role,
       boolean active)
       throws Exception {
-    check(s, "ADMINISTRADOR");
+    check(s, "ADMINISTRADOR", "ENCARGADO");
     final String n = required(name, "Nombre"),
         u = required(username, "Usuario").toLowerCase(Locale.ROOT),
         mail = required(email, "Correo");
@@ -474,6 +519,14 @@ public final class BarberiaService {
     Store.tx(c -> {
       var r = Store.one(c, "SELECT nombre FROM roles WHERE id=?", role);
       if (r == null) throw new IllegalArgumentException("Rol inválido.");
+      if (s.encargado()) {
+        if (Store.text(r, "nombre").equals("ADMINISTRADOR")) throw new SecurityException("No puede asignar el rol administrador.");
+        if (id != 0) {
+          var objetivo=Store.one(c,"SELECT r.nombre rol FROM usuarios u JOIN roles r ON r.id=u.rol_id WHERE u.id=? FOR UPDATE",id);
+          if (objetivo == null) throw new IllegalArgumentException("Usuario inexistente.");
+          if (Store.text(objetivo,"rol").equals("ADMINISTRADOR")) throw new SecurityException("No puede modificar una cuenta de administrador.");
+        }
+      }
       if (id == s.id() && (!active || !Store.text(r, "nombre").equals("ADMINISTRADOR")))
         throw new IllegalArgumentException("No puede quitarse su propio acceso de administrador.");
       long uid = id;
@@ -532,6 +585,9 @@ public final class BarberiaService {
   public void reset2fa(Session s, long id) throws Exception {
     check(s, "ADMINISTRADOR");
     Store.tx(c -> {
+      var objetivo=Store.one(c,"SELECT r.nombre rol FROM usuarios u JOIN roles r ON r.id=u.rol_id WHERE u.id=? FOR UPDATE",id);
+      if (objetivo==null) throw new IllegalArgumentException("Usuario inexistente.");
+      if (s.encargado() && Store.text(objetivo,"rol").equals("ADMINISTRADOR")) throw new SecurityException("No puede modificar una cuenta de administrador.");
       Store.update(c, "DELETE FROM usuario_2fa WHERE usuario_id=?", id);
       Store.update(c, "UPDATE usuarios SET fallos=0,bloqueado_hasta=NULL WHERE id=?", id);
       Store.update(
@@ -544,7 +600,7 @@ public final class BarberiaService {
   }
 
   public Dashboard dashboard(Session s, LocalDate from, LocalDate to) throws Exception {
-    check(s, "ADMINISTRADOR", "RECEPCIONISTA", "BARBERO");
+    check(s, "ADMINISTRADOR", "ENCARGADO", "RECEPCIONISTA", "BARBERO");
     range(from, to);
     try (var c = Database.connection()) {
       Object[] args = scoped(s, from.atStartOfDay(), to.plusDays(1).atStartOfDay());
@@ -558,7 +614,7 @@ public final class BarberiaService {
                   + where,
               args);
       var money =
-          Store.one(
+          !s.admin() ? Map.<String,Object>of("valor", 0) : Store.one(
               c,
               "SELECT COALESCE(SUM(p.monto),0) valor FROM pagos p JOIN citas c ON c.id=p.cita_id"
                   + " WHERE p.fecha>=? AND p.fecha<?"
@@ -584,7 +640,7 @@ public final class BarberiaService {
       List<String> labels =
           s.barbero()
               ? List.of("Mis citas", "Pendientes", "Completadas", "Mis clientes")
-              : List.of("Citas del período", "Pendientes", "Clientes atendidos", "Cobrado RD$");
+              : !s.admin() ? List.of("Citas del período", "Pendientes", "Completadas", "Clientes atendidos") : List.of("Citas del período", "Pendientes", "Clientes atendidos", "Cobrado RD$");
       List<Number> values =
           s.barbero()
               ? List.of(
@@ -592,11 +648,7 @@ public final class BarberiaService {
                   (Number) row.get("pendientes"),
                   (Number) row.get("completadas"),
                   (Number) row.get("clientes"))
-              : List.of(
-                  (Number) row.get("total"),
-                  (Number) row.get("pendientes"),
-                  (Number) row.get("clientes"),
-                  (Number) money.get("valor"));
+              : !s.admin() ? List.of((Number) row.get("total"), (Number) row.get("pendientes"), (Number) row.get("completadas"), (Number) row.get("clientes")) : List.of((Number) row.get("total"), (Number) row.get("pendientes"), (Number) row.get("clientes"), (Number) money.get("valor"));
       return new Dashboard(
           labels,
           values,
@@ -614,11 +666,11 @@ public final class BarberiaService {
 
   public List<Map<String, Object>> report(Session s, LocalDate from, LocalDate to)
       throws Exception {
-    check(s, "ADMINISTRADOR", "RECEPCIONISTA", "BARBERO");
+    check(s, "ADMINISTRADOR", "ENCARGADO", "RECEPCIONISTA", "BARBERO");
     range(from, to);
     try (var c = Database.connection()) {
       String columns =
-          s.barbero()
+          !s.admin()
               ? "c.fecha,v.nombre servicio,c.estado"
               : "c.fecha,l.nombre cliente,e.nombre barbero,v.nombre servicio,c.estado,p.monto"
                   + " cobrado";

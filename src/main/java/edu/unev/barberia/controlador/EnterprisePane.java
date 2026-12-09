@@ -28,12 +28,14 @@ public final class EnterprisePane extends VBox {
   final Button next = new Button("Siguiente →"), prev = new Button("← Anterior");
   final Label pageLabel = new Label();
   int page = 0, request = 0;
+  String sortColumn;
+  boolean sortDesc;
 
   public EnterprisePane(String module, LocalDate start, LocalDate end) {
     super(16);
     this.module = module;
-    from = new DatePicker(start);
-    to = new DatePicker(end);
+    from = new DatePicker(App.session.encargado() && Set.of("Ventas", "Caja").contains(module) ? LocalDate.now() : start);
+    to = new DatePicker(App.session.encargado() && Set.of("Ventas", "Caja").contains(module) ? LocalDate.now() : end);
     Label intro =
         new Label(
             switch (module) {
@@ -75,8 +77,8 @@ public final class EnterprisePane extends VBox {
     FlowPane filters = new FlowPane(10, 10, search, state, from, to);
     filters.getStyleClass().add("card");
     FlowPane actions = new FlowPane(10, 10);
-    if (App.session.admin()) {
-      if (module.equals("Inventario"))
+    if (App.session.supervisor()) {
+      if (module.equals("Inventario") && App.session.admin())
         actions
             .getChildren()
             .addAll(
@@ -109,6 +111,8 @@ public final class EnterprisePane extends VBox {
                               "¿Desactivar el producto conservando su historial?",
                               ButtonType.YES,
                               ButtonType.NO);
+                      confirm.getDialogPane().getStylesheets().add(getClass().getResource("/vistas/styles.css").toExternalForm());
+                      edu.unev.barberia.ui.Tema.aplicar(confirm.getDialogPane());
                       if (confirm.showAndWait().orElse(ButtonType.NO) == ButtonType.YES)
                         App.work(
                             () -> {
@@ -166,7 +170,7 @@ public final class EnterprisePane extends VBox {
         actions.getChildren().add(action("＋ Nuevo proveedor", this::supplier));
       if (module.equals("Compras"))
         actions.getChildren().add(action("＋ Registrar compra", this::purchase));
-      if (module.equals("Ventas"))
+      if (module.equals("Ventas") && App.session.admin())
         actions
             .getChildren()
             .add(
@@ -214,6 +218,11 @@ public final class EnterprisePane extends VBox {
                           "Cierre de caja",
                           List.of(field("Efectivo contado", new TextField())),
                           v -> service.close(App.session, v.decimal(0)))));
+    if (module.equals("Caja") && App.session.supervisor())
+      actions.getChildren().add(action("Cerrar caja seleccionada", () -> {
+        long id=selected();
+        form("Cierre supervisado", List.of(field("Efectivo contado", new TextField())), v -> service.closeBox(App.session,id,v.decimal(0)));
+      }));
     if (module.equals("Recordatorios"))
       actions
           .getChildren()
@@ -280,7 +289,8 @@ public final class EnterprisePane extends VBox {
                   "Ver factura / PDF",
                   "Completar",
                   "Posponer un día",
-                  "Editar recordatorio")
+                  "Editar recordatorio",
+                  "Cerrar caja seleccionada")
               .contains(b.getText()))
         b.disableProperty().bind(table.getSelectionModel().selectedItemProperty().isNull());
     getChildren().addAll(intro, filters, actions, message, table, pages);
@@ -315,19 +325,43 @@ public final class EnterprisePane extends VBox {
     String q = search.getText(), st = state.getValue();
     LocalDate f = from.getValue(), t = to.getValue();
     int offset = page * 30;
+    String requestedSort = sortColumn;
+    boolean requestedDesc = sortDesc;
     App.work(
-        () -> service.page(App.session, module, q, st, f, t, offset),
+        () -> service.page(App.session, module, q, st, f, t, offset, requestedSort, requestedDesc),
         rows -> {
           if (token != request) return;
+          table.setSortPolicy(null);
           table.getColumns().clear();
           for (String k : rows.isEmpty() ? List.of("id", "nombre") : rows.getFirst().keySet()) {
             TableColumn<Map<String, Object>, String> col = new TableColumn<>(k.replace('_', ' '));
+            col.setUserData(k);
+            col.setSortable(OrdenPaginas.permite(module, k));
             col.setCellValueFactory(
                 v -> new SimpleStringProperty(Objects.toString(v.getValue().get(k), "—")));
             col.setPrefWidth(k.equals("fecha") || k.equals("apertura") ? 180 : 140);
             table.getColumns().add(col);
           }
           table.getItems().setAll(rows);
+          table.setSortPolicy(view -> true);
+          if (requestedSort != null) for (var column : table.getColumns()) {
+            if (requestedSort.equals(column.getUserData())) {
+              column.setSortType(requestedDesc ? TableColumn.SortType.DESCENDING : TableColumn.SortType.ASCENDING);
+              table.getSortOrder().setAll(column);
+              break;
+            }
+          }
+          table.setSortPolicy(view -> {
+            var order = view.getSortOrder();
+            String nextSort = order.isEmpty() ? null : (String) order.getFirst().getUserData();
+              boolean nextDesc = !order.isEmpty() && order.getFirst().getSortType() == TableColumn.SortType.DESCENDING;
+              if (Objects.equals(nextSort, sortColumn) && (nextSort == null || nextDesc == sortDesc)) return true;
+              sortColumn = nextSort;
+            sortDesc = !order.isEmpty() && order.getFirst().getSortType() == TableColumn.SortType.DESCENDING;
+            page = 0;
+            javafx.application.Platform.runLater(this::load);
+            return true;
+          });
           prev.setDisable(page == 0);
           next.setDisable(rows.size() < 30);
           pageLabel.setText("Página " + (page + 1) + " · " + rows.size() + " registros");
@@ -374,40 +408,37 @@ public final class EnterprisePane extends VBox {
     return new Field(title, input);
   }
 
-  record Values(List<Field> fields) {
-    String text(int i) {
-      Node n = fields.get(i).input();
-      return n instanceof TextField t
-          ? t.getText().trim()
-          : Objects.toString(((ComboBox<?>) n).getValue(), "");
+  /** Captura controles en el hilo JavaFX antes de realizar operaciones en segundo plano. */
+  record Values(List<Object> values, List<String> titles) {
+    static Values capture(List<Field> fields) {
+      List<Object> values = new ArrayList<>();
+      List<String> titles = new ArrayList<>();
+      for (Field f : fields) {
+        Node n = f.input();
+        values.add(n instanceof TextField t ? t.getText().trim()
+            : n instanceof ComboBox<?> c ? c.getValue()
+            : n instanceof DatePicker d ? d.getValue() : null);
+        titles.add(f.title());
+      }
+      return new Values(values, titles);
     }
-
+    String text(int i) { return Objects.toString(values.get(i), ""); }
     BigDecimal decimal(int i) {
-      try {
-        return new BigDecimal(text(i));
-      } catch (Exception e) {
-        throw new IllegalArgumentException("Use un importe numérico válido.");
-      }
+      try { return new BigDecimal(text(i)); }
+      catch (Exception e) { throw new IllegalArgumentException("Use un importe numérico válido."); }
     }
-
     int number(int i) {
-      try {
-        return Integer.parseInt(text(i));
-      } catch (Exception e) {
-        throw new IllegalArgumentException("Use una cantidad entera.");
-      }
+      try { return Integer.parseInt(text(i)); }
+      catch (Exception e) { throw new IllegalArgumentException("Use una cantidad entera."); }
     }
-
     long option(int i) {
-      Object v = ((ComboBox<?>) fields.get(i).input()).getValue();
-      if (!(v instanceof Option o))
-        throw new IllegalArgumentException("Seleccione " + fields.get(i).title());
+      if (!(values.get(i) instanceof Option o))
+        throw new IllegalArgumentException("Seleccione " + titles.get(i));
       return o.id();
     }
-
     LocalDate day(int i) {
-      LocalDate d = ((DatePicker) fields.get(i).input()).getValue();
-      if (d == null) throw new IllegalArgumentException("Seleccione una fecha.");
+      if (!(values.get(i) instanceof LocalDate d))
+        throw new IllegalArgumentException("Seleccione una fecha.");
       return d;
     }
   }
@@ -425,9 +456,10 @@ public final class EnterprisePane extends VBox {
     d.getDialogPane()
         .getStylesheets()
         .add(getClass().getResource("/vistas/styles.css").toExternalForm());
+    edu.unev.barberia.ui.Tema.aplicar(d.getDialogPane());
     VBox box = new VBox(12);
     box.setPadding(new Insets(20));
-    box.setPrefWidth(460);
+    box.setMinWidth(0);
     Label error = new Label();
     error.setWrapText(true);
     error.getStyleClass().add("message");
@@ -443,11 +475,10 @@ public final class EnterprisePane extends VBox {
                   javafx.css.PseudoClass.getPseudoClass("invalid"), b.isBlank());
             });
     }
-    box.getChildren().add(error);
     ScrollPane scroll = new ScrollPane(box);
     scroll.setFitToWidth(true);
-    scroll.setPrefViewportHeight(Math.min(580, Math.max(340, App.window.getHeight() - 190)));
-    d.getDialogPane().setContent(scroll);
+    edu.unev.barberia.ui.Responsive.dialogScroll(d, scroll, 460, 580);
+    d.getDialogPane().setContent(new VBox(6, scroll, error));
     d.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
     Button ok = (Button) d.getDialogPane().lookupButton(ButtonType.OK);
     ok.setText("Guardar");
@@ -461,11 +492,12 @@ public final class EnterprisePane extends VBox {
               tf.requestFocus();
               return;
             }
+          Values captured = Values.capture(fields);
           ok.setDisable(true);
           javafx.concurrent.Task<Object> task =
               new javafx.concurrent.Task<>() {
                 protected Object call() throws Exception {
-                  return save.run(new Values(fields));
+                  return save.run(captured);
                 }
               };
           task.setOnSucceeded(done -> {
@@ -604,15 +636,18 @@ public final class EnterprisePane extends VBox {
           List<EnterpriseService.Line> lines = new ArrayList<>();
           Dialog<Void> d = new Dialog<>();
           d.initOwner(App.window);
-          d.setTitle("Punto de venta · Barbería 3.0");
+          d.setTitle("Punto de venta · FadeFlow");
           d.setResizable(true);
           d.getDialogPane()
               .getStylesheets()
               .add(getClass().getResource("/vistas/styles.css").toExternalForm());
+    edu.unev.barberia.ui.Tema.aplicar(d.getDialogPane());
           ComboBox<Option> client = combo(c.get("clientes")), product = combo(c.get("productos"));
           Spinner<Integer> qty = new Spinner<>(1, 10000, 1);
           ListView<String> basket = new ListView<>();
           basket.setPrefHeight(160);
+          TextField autorizacion = new TextField();
+          autorizacion.setPromptText("ID de aprobación (si aplica)");
           TextField discount = new TextField("0"),
               tax = new TextField("0"),
               received = new TextField("0");
@@ -670,39 +705,40 @@ public final class EnterprisePane extends VBox {
                       recalc.run();
                     }
                   });
+          Button solicitar = new Button("Solicitar aprobación del descuento");
+          solicitar.setVisible(!App.session.supervisor());solicitar.setManaged(solicitar.isVisible());
+          solicitar.setOnAction(event -> {
+            try {
+              if(client.getValue()==null)throw new IllegalArgumentException("Seleccione cliente.");
+              long clienteId=client.getValue().id();BigDecimal monto=new BigDecimal(discount.getText()),tasa=new BigDecimal(tax.getText());
+              String forma=method.getValue();boolean canje=redeem.isSelected();List<EnterpriseService.Line> copia=List.copyOf(lines);var sesion=App.session;
+              solicitar.setDisable(true);
+              App.work(()->new DescuentosService().solicitar(sesion,clienteId,copia,monto,tasa,forma,canje),id->{d.close();load();message.setText("Solicitud #"+id+" creada. Un encargado debe aprobarla; conserve los datos del carrito.");},error);
+              error.textProperty().addListener((o,a,b)->{if(!b.equals("Procesando…"))solicitar.setDisable(false);});
+            } catch(Exception ex){error.setText(App.friendly(ex));}
+          });
           discount.textProperty().addListener((o, a, b) -> recalc.run());
           tax.textProperty().addListener((o, a, b) -> recalc.run());
           redeem.selectedProperty().addListener((o, a, b) -> recalc.run());
-          GridPane grid = new GridPane();
-          grid.setHgap(16);
-          grid.setVgap(12);
-          int row = 0;
-          for (var f :
-              List.of(
-                  field("Cliente", client),
-                  field("Producto", product),
-                  field("Cantidad", qty),
-                  field("Descuento RD$", discount),
+          VBox grid = new VBox(8);
+          for (var f : List.of(
+                  field("Cliente", client), field("Producto", product),
+                  field("Cantidad", qty), field("Descuento RD$", discount),
                   field("Impuesto % (según corresponda)", tax),
-                  field("Método de pago", method),
-                  field("Efectivo recibido RD$", received))) {
-            grid.add(new Label(f.title()), 0, row);
-            grid.add(f.input(), 1, row++);
+                  field("Método de pago", method), field("Efectivo recibido RD$", received))) {
+            Label label = new Label(f.title());
+            label.setLabelFor(f.input());
+            if (f.input() instanceof Region region) region.setMaxWidth(Double.MAX_VALUE);
+            grid.getChildren().addAll(label, f.input());
           }
-          VBox box =
-              new VBox(
-                  14,
-                  new Label("VENTA · Productos y lotes por vencer primero"),
-                  grid,
-                  new HBox(10, add, remove),
-                  basket,
-                  redeem);
+          VBox box = new VBox(14, new Label("VENTA · Productos y lotes por vencer primero"),
+                  grid, new FlowPane(10, 10, add, remove), basket, redeem, autorizacion, solicitar);
           box.setPadding(new Insets(20));
-          box.setPrefWidth(740);
+          box.setMinWidth(0);
           total.setWrapText(true);
           ScrollPane scroll = new ScrollPane(box);
           scroll.setFitToWidth(true);
-          scroll.setPrefViewportHeight(Math.min(520, Math.max(300, App.window.getHeight() - 260)));
+          edu.unev.barberia.ui.Responsive.dialogScroll(d, scroll, 560, 440);
           total.getStyleClass().add("checkout-total");
           VBox footer = new VBox(8, total, error);
           footer.setPadding(new Insets(10, 16, 4, 16));
@@ -724,12 +760,13 @@ public final class EnterprisePane extends VBox {
                       rec = new BigDecimal(received.getText());
                   String met = method.getValue();
                   boolean red = redeem.isSelected();
+                  Long aprobacion=autorizacion.getText().isBlank()?null:Long.valueOf(autorizacion.getText().trim());
                   List<EnterpriseService.Line> copy = List.copyOf(lines);
                   ok.setDisable(true);
                   javafx.concurrent.Task<Long> task =
                       new javafx.concurrent.Task<>() {
                         protected Long call() throws Exception {
-                          return service.sell(App.session, id, copy, dis, rate, met, rec, red);
+                          return service.sell(App.session, id, copy, dis, rate, met, rec, red, aprobacion);
                         }
                       };
                   task.setOnSucceeded(done -> {
