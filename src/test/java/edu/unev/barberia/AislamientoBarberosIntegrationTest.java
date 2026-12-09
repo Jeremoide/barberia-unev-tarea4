@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 @EnabledIfEnvironmentVariable(named="BARBERIA_DB_TEST", matches="true")
+@org.junit.jupiter.api.extension.ExtendWith(TestDatabaseGuard.class)
 class AislamientoBarberosIntegrationTest {
  @Test void cadaBarberoSoloConsultaYModificaSusPropiasAtenciones() throws Exception {
   Session uno=TurnosYComisionesIntegrationTest.sesion("barbero.prueba");

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 @EnabledIfEnvironmentVariable(named = "BARBERIA_DB_TEST", matches = "true")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@org.junit.jupiter.api.extension.ExtendWith(TestDatabaseGuard.class)
 class EnterpriseIntegrationTest {
   static EnterpriseService e = new EnterpriseService();
   static Session admin, barber;

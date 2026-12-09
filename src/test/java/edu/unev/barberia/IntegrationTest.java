@@ -14,6 +14,7 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 @EnabledIfEnvironmentVariable(named = "BARBERIA_DB_TEST", matches = "true")
+@org.junit.jupiter.api.extension.ExtendWith(TestDatabaseGuard.class)
 class IntegrationTest {
   Session admin, barber, recep;
   BarberiaService service = new BarberiaService();

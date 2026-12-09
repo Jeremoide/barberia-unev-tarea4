@@ -176,14 +176,17 @@ public final class EnterprisePane extends VBox {
             .add(
                 action(
                     "Anular venta",
-                    () ->
-                        form(
-                            "Anulación autorizada",
-                            List.of(field("Motivo", new TextField())),
-                            v -> {
-                              service.cancelSale(App.session, selected(), v.text(0));
-                              return null;
-                            })));
+                    () -> {
+                      long ventaId = selected();
+                      var sesion = App.session;
+                      form(
+                          "Anulación autorizada",
+                          List.of(field("Motivo", new TextField())),
+                          v -> {
+                            service.cancelSale(sesion, ventaId, v.text(0));
+                            return null;
+                          });
+                    }));
     }
     if (module.equals("Ventas")) {
       actions.getChildren().add(0, action("＋ Nueva venta", this::cart));

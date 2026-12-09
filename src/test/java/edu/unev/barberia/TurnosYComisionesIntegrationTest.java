@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 @EnabledIfEnvironmentVariable(named="BARBERIA_DB_TEST",matches="true")
+@org.junit.jupiter.api.extension.ExtendWith(TestDatabaseGuard.class)
 class TurnosYComisionesIntegrationTest {
  static Session sesion(String nombre)throws Exception {
   try(var c=Database.connection()) {var u=Store.one(c,"SELECT u.id,u.nombre,u.usuario,r.nombre rol,COALESCE(e.id,0) empleado FROM usuarios u JOIN roles r ON r.id=u.rol_id LEFT JOIN empleados e ON e.usuario_id=u.id WHERE u.usuario=?",nombre);

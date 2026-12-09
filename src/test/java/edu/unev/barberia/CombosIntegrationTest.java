@@ -8,6 +8,7 @@ import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 @EnabledIfEnvironmentVariable(named="BARBERIA_DB_TEST",matches="true")
+@org.junit.jupiter.api.extension.ExtendWith(TestDatabaseGuard.class)
 class CombosIntegrationTest {
  @Test void vendeTresTiposYProtegeComisionesYExistencias()throws Exception {
   var admin=TurnosYComisionesIntegrationTest.sesion("admin.prueba");var recep=TurnosYComisionesIntegrationTest.sesion("recepcion.prueba");var barbero=TurnosYComisionesIntegrationTest.sesion("barbero.prueba");var combos=new CombosService();var caja=new EnterpriseService();var comisiones=new ComisionesService();
@@ -23,6 +24,18 @@ class CombosIntegrationTest {
    long soloServicios=combos.crear(admin,"Servicios "+UUID.randomUUID(),new BigDecimal("400"),List.of(),v);
    long venta=combos.vender(recep,mixto,cliente,barbero.empleado(),"EFECTIVO",new BigDecimal("5000"));
    assertEquals(cantidad-1,Store.id(Store.one(c,"SELECT cantidad FROM lotes WHERE id=?",lote),"cantidad"));assertEquals(2,caja.invoice(recep,venta).size());
+   var snapshot=Store.one(c,"SELECT nombre,precio FROM ventas_combos WHERE venta_id=?",venta);
+   assertThrows(SecurityException.class,()->combos.editar(recep,mixto,"No autorizado",new BigDecimal("300"),List.of(),v));
+   assertThrows(IllegalArgumentException.class,()->combos.editar(admin,mixto,"Precio inválido",new BigDecimal("900000"),List.of(),v));
+   assertEquals(2,combos.detalle(admin,mixto).size());
+   String nuevoNombre="Editado "+UUID.randomUUID();
+   combos.editar(admin,mixto,nuevoNombre,new BigDecimal("400"),List.of(),v);
+   assertEquals(1,combos.detalle(admin,mixto).size());
+   assertEquals(nuevoNombre,Store.text(Store.one(c,"SELECT nombre FROM combos WHERE id=?",mixto),"nombre"));
+   assertEquals(snapshot.get("nombre"),Store.one(c,"SELECT nombre,precio FROM ventas_combos WHERE venta_id=?",venta).get("nombre"));
+   assertEquals(snapshot.get("precio"),Store.one(c,"SELECT nombre,precio FROM ventas_combos WHERE venta_id=?",venta).get("precio"));
+   assertEquals(2,caja.invoice(recep,venta).size());
+   assertNotNull(Store.one(c,"SELECT id FROM auditoria WHERE accion='COMBO_EDITADO' AND referencia=?",Long.toString(mixto)));
    var atencion=Store.one(c,"SELECT id,base_cobrada,comision FROM ventas_combo_servicios WHERE venta_id=?",venta);long atencionId=Store.id(atencion,"id");assertEquals(0,new BigDecimal(atencion.get("base_cobrada").toString()).multiply(new BigDecimal("0.25")).setScale(2,java.math.RoundingMode.HALF_UP).compareTo(new BigDecimal(atencion.get("comision").toString())));
    assertTrue(comisiones.historial(barbero,java.time.LocalDate.now().minusDays(1),java.time.LocalDate.now().plusDays(1)).stream().anyMatch(x->"COMBO PENDIENTE".equals(x.get("origen"))));
    combos.atencion(barbero,atencionId,true);assertThrows(IllegalStateException.class,()->caja.cancelSale(admin,venta,"Prueba"));combos.atencion(barbero,atencionId,false);

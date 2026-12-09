@@ -34,3 +34,9 @@ mvn -B test -Dtest=BusinessRulesTest,SecurityTest,EnterpriseRulesTest,Configurac
 ```
 
 Las pruebas de integración y de interfaz requieren una base aislada con los datos de `src/test/resources/fixtures/`; nunca las ejecute contra la base de uso. Los datos de prueba no se empaquetan ni se importan al preparar FadeFlow.
+
+## Agentes y controles de regresión
+
+Las reglas comunes están en `AGENTS.md` y los perfiles seleccionables por herramientas compatibles están en `.github/agents/`. Los perfiles no ejecutan tareas por sí solos. Las pruebas que escriben datos exigen una base local de ensayo cuyo nombre incluya `test`, `prueba`, `pruebas` o `ci`; una base de uso o remota queda bloqueada.
+
+Después de crear un paquete con `python3 scripts/empaquetar-devops.py --platform linux`, `python3 scripts/sftp-preview.py --solo-local` muestra sus huellas sin conexión. Para consultar un directorio SFTP de prácticas se indican `--host`, `--usuario`, `--ruta` y `--known-hosts` verificado previamente; opcionalmente, `--puerto` y `--identidad`. Esta herramienta solo lista el destino: no transfiere ni elimina archivos. La identidad SSH se confirma por un canal independiente; no se guardan claves privadas en el repositorio.

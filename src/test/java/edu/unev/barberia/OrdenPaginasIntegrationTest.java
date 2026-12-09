@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 @EnabledIfEnvironmentVariable(named="BARBERIA_DB_TEST", matches="true")
+@org.junit.jupiter.api.extension.ExtendWith(TestDatabaseGuard.class)
 class OrdenPaginasIntegrationTest {
   @Test void ordenaTodosLosResultadosAntesDePaginar() throws Exception {
     String marker="Orden"+UUID.randomUUID().toString().substring(0,8);

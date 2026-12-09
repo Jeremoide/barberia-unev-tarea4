@@ -18,23 +18,34 @@ public final class CombosService {
   return out;
  }
  public long crear(Session s,String nombre,BigDecimal precio,List<Item> productos,List<Item> servicios)throws Exception {
+  return guardar(s,0,nombre,precio,productos,servicios);
+ }
+ public void editar(Session s,long id,String nombre,BigDecimal precio,List<Item> productos,List<Item> servicios)throws Exception {
+  if(id<=0)throw new IllegalArgumentException("Combo inválido.");
+  guardar(s,id,nombre,precio,productos,servicios);
+ }
+ private long guardar(Session s,long id,String nombre,BigDecimal precio,List<Item> productos,List<Item> servicios)throws Exception {
   acceso.supervisor(s);String n=BarberiaService.required(nombre,"Nombre");if(n.length()>120||EnterpriseService.money(precio).signum()==0)throw new IllegalArgumentException("Nombre o precio inválido.");
   var ps=agrupar(productos);var ss=agrupar(servicios);if(ps.isEmpty()&&ss.isEmpty()||ps.size()+ss.size()>100)throw new IllegalArgumentException("Agregue de 1 a 100 componentes.");
-  return Store.tx(c->{BigDecimal lista=BigDecimal.ZERO;
+  return Store.tx(c->{
+   if(id>0 && Store.one(c,"SELECT id FROM combos WHERE id=? AND activo=1 FOR UPDATE",id)==null)throw new IllegalArgumentException("Combo inexistente o inactivo.");
+   BigDecimal lista=BigDecimal.ZERO;
    for(var x:ps.entrySet()){var row=Store.one(c,"SELECT precio FROM productos WHERE id=? AND activo=1 FOR UPDATE",x.getKey());if(row==null)throw new IllegalArgumentException("Producto no disponible.");lista=lista.add(new BigDecimal(row.get("precio").toString()).multiply(BigDecimal.valueOf(x.getValue())));}
    for(var x:ss.entrySet()){var row=Store.one(c,"SELECT precio FROM servicios WHERE id=? AND activo=1 FOR UPDATE",x.getKey());if(row==null)throw new IllegalArgumentException("Servicio no disponible.");lista=lista.add(new BigDecimal(row.get("precio").toString()).multiply(BigDecimal.valueOf(x.getValue())));}
    if(precio.compareTo(lista)>0)throw new IllegalArgumentException("El precio del combo no puede superar la suma de sus componentes.");
-   long id=Store.insert(c,"INSERT INTO combos(nombre,precio) VALUES (?,?)",n,precio);
-   for(var x:ps.entrySet())Store.insert(c,"INSERT INTO combo_productos(combo_id,producto_id,cantidad) VALUES (?,?,?)",id,x.getKey(),x.getValue());
-   for(var x:ss.entrySet())Store.insert(c,"INSERT INTO combo_servicios(combo_id,servicio_id,cantidad) VALUES (?,?,?)",id,x.getKey(),x.getValue());
-   EnterpriseService.audit(c,s,"COMBO_CREADO",id);return id;
+   long combo=id;
+   if(id==0)combo=Store.insert(c,"INSERT INTO combos(nombre,precio) VALUES (?,?)",n,precio);
+   else {Store.update(c,"UPDATE combos SET nombre=?,precio=? WHERE id=?",n,precio,id);Store.update(c,"DELETE FROM combo_productos WHERE combo_id=?",id);Store.update(c,"DELETE FROM combo_servicios WHERE combo_id=?",id);}
+   for(var x:ps.entrySet())Store.insert(c,"INSERT INTO combo_productos(combo_id,producto_id,cantidad) VALUES (?,?,?)",combo,x.getKey(),x.getValue());
+   for(var x:ss.entrySet())Store.insert(c,"INSERT INTO combo_servicios(combo_id,servicio_id,cantidad) VALUES (?,?,?)",combo,x.getKey(),x.getValue());
+   EnterpriseService.audit(c,s,id==0?"COMBO_CREADO":"COMBO_EDITADO",combo);return combo;
   });
  }
  public List<Map<String,Object>> listar(Session s)throws Exception {
   acceso.access(s,false);try(var c=Database.connection()) {return Store.query(c,"SELECT id,nombre,precio FROM combos WHERE activo=1 ORDER BY nombre,id");}
  }
  public List<Map<String,Object>> detalle(Session s,long combo)throws Exception {
-  acceso.access(s,false);try(var c=Database.connection()){return Store.query(c,"SELECT 'Producto' tipo,p.nombre,cp.cantidad FROM combo_productos cp JOIN productos p ON p.id=cp.producto_id WHERE cp.combo_id=? UNION ALL SELECT 'Servicio' tipo,v.nombre,cs.cantidad FROM combo_servicios cs JOIN servicios v ON v.id=cs.servicio_id WHERE cs.combo_id=?",combo,combo);}
+  acceso.access(s,false);try(var c=Database.connection()){return Store.query(c,"SELECT 'Producto' tipo,p.id,p.nombre,cp.cantidad FROM combo_productos cp JOIN productos p ON p.id=cp.producto_id WHERE cp.combo_id=? UNION ALL SELECT 'Servicio' tipo,v.id,v.nombre,cs.cantidad FROM combo_servicios cs JOIN servicios v ON v.id=cs.servicio_id WHERE cs.combo_id=?",combo,combo);}
  }
  public void desactivar(Session s,long id)throws Exception {
   acceso.supervisor(s);Store.tx(c->{if(Store.update(c,"UPDATE combos SET activo=0 WHERE id=? AND activo=1",id)!=1)throw new IllegalArgumentException("Combo inexistente o inactivo.");EnterpriseService.audit(c,s,"COMBO_DESACTIVADO",id);return null;});

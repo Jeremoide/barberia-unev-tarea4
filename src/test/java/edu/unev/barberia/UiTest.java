@@ -20,6 +20,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 @EnabledIfEnvironmentVariable(named = "BARBERIA_UI", matches = "true")
 @EnabledIfEnvironmentVariable(named = "BARBERIA_DB_TEST", matches = "true")
+@org.junit.jupiter.api.extension.ExtendWith(TestDatabaseGuard.class)
 class UiTest {
   static Path images = Path.of(System.getProperty("barberia.evidenceDir", "target/evidencias"));
 
@@ -278,6 +279,23 @@ class UiTest {
       guardar(usuario);
       try(var c=Database.connection()) { assertNotNull(Store.one(c,"SELECT id FROM usuarios WHERE usuario=?",tag)); Store.update(c,"DELETE FROM usuarios WHERE usuario=?",tag); }
       size(1366,768);
+      String comboNombre="Combo "+tag;
+      long comboId=new edu.unev.barberia.service.CombosService().crear(App.session,comboNombre,
+          new java.math.BigDecimal("100"),java.util.List.of(),java.util.List.of(new edu.unev.barberia.service.CombosService.Item(1,1)));
+      click("Combos");
+      waitFor(() -> root().lookup(".table-view") instanceof TableView<?> tabla && tabla.getItems().stream()
+          .anyMatch(row -> row instanceof java.util.Map<?,?> mapa && comboNombre.equals(mapa.get("nombre"))));
+      fx(() -> { @SuppressWarnings("unchecked") TableView<java.util.Map<String,Object>> t=(TableView<java.util.Map<String,Object>>)root().lookup(".table-view");
+        t.getSelectionModel().select(t.getItems().stream().filter(row->comboNombre.equals(row.get("nombre"))).findFirst().orElseThrow()); return null; });
+      Platform.runLater(() -> button(root(),"Editar combo").fire());
+      Stage comboModal=modal("Editar combo");
+      fx(() -> {assertEquals(comboNombre,((TextField)comboModal.getScene().lookup("#comboNombre")).getText());
+        assertEquals(1,((ListView<?>)comboModal.getScene().lookup("#comboComponentes")).getItems().size());
+        ((TextField)comboModal.getScene().lookup("#comboNombre")).setText(comboNombre+" editado");
+        ((Button)((DialogPane)comboModal.getScene().getRoot()).lookupButton(ButtonType.OK)).fire(); return null;});
+      waitFor(() -> !comboModal.isShowing());
+      try(var c=Database.connection()) {assertEquals(comboNombre+" editado",Store.text(Store.one(c,"SELECT nombre FROM combos WHERE id=?",comboId),"nombre"));
+        Store.update(c,"DELETE FROM combo_servicios WHERE combo_id=?",comboId);Store.update(c,"DELETE FROM combos WHERE id=?",comboId);}
       for (String module :
           java.util.List.of(
               "Turnos",
