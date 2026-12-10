@@ -4,16 +4,18 @@ Aplicación de escritorio JavaFX para gestión de barbería. Permite administrar
 
 ## Inicio en este equipo
 
-Requiere Java 21 o posterior, Python 3 y Podman o Docker. Desde la carpeta del proyecto:
+Requiere Java 21 o posterior y Python 3. La instalación configurada usa por defecto la base remota de MyASP.NET:
 
 ```bash
-python3 scripts/preparar-sistema.py --engine podman
+python3 scripts/abrir.py --check
 python3 scripts/abrir.py
 ```
 
-La base de datos local utiliza el contenedor `fadeflow-local`, el puerto 3319 y el archivo privado `config.local.properties`. El preparador conserva los datos existentes y no instala cuentas ni registros de ejemplo. No comparta la configuración privada ni el directorio `.fadeflow/`: contienen credenciales o material necesario para el segundo factor.
+El archivo privado `config.remoto.properties` y su almacén de confianza deben existir en este equipo. Si falla Internet o MyASP, el inicio muestra el error de conexión; no cambia de base automáticamente. Para recuperación local explícita use `python3 scripts/abrir.py --local`. El contenedor local se prepara con `python3 scripts/preparar-sistema.py --engine podman`.
 
-En una instalación completamente nueva, sin usuarios, cree el primer administrador desde una terminal interactiva con `python3 scripts/crear-administrador.py`. Esta operación se rechaza cuando ya existe alguna cuenta. El administrador puede crear las demás cuentas desde el sistema. La contraseña se introduce sin mostrarla en pantalla y el segundo factor se configura al primer ingreso.
+El inicio con `scripts/ejecutar.sh` también usa el perfil remoto por defecto; admite una ruta de configuración como primer argumento. Los cambios de datos se guardan en la base seleccionada. Una mejora del código requiere distribuir el nuevo JAR a cada equipo; los cambios del esquema se migran en MyASP con respaldo previo.
+
+En una instalación completamente nueva, sin usuarios, cree el primer administrador desde una terminal interactiva con `python3 scripts/crear-administrador.py`. Esta operación se rechaza cuando ya existe alguna cuenta. El administrador puede crear las demás cuentas desde el sistema.
 
 ## Respaldo local
 
@@ -25,7 +27,7 @@ El respaldo contiene información privada. Manténgalo fuera de Git y conserve t
 
 ## Conexión remota
 
-`config.example.properties` describe las opciones de conexión. MySQL remoto usa verificación de identidad TLS. La alternativa `VERIFY_CA` requiere una CA confirmada por el proveedor, un almacén privado dedicado y activación explícita; valida la cadena, pero no el nombre del servidor. La conexión a MyASP.NET sigue pendiente de confirmar su CA y probar una migración en una base de ensayo.
+`config.example.properties` describe las opciones de conexión. MySQL remoto usa verificación de identidad TLS. La alternativa `VERIFY_CA` requiere una CA confirmada por el proveedor, un almacén privado dedicado y activación explícita; valida la cadena, pero no el nombre del servidor. La CA de MyASP.NET fue confirmada y la base remota migrada. Este equipo usa un perfil privado con `VERIFY_CA`; la conexión valida la CA, aunque el proveedor no presenta un certificado apto para verificar el nombre del servidor.
 
 ## Pruebas
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-TASK_CONFIG="${1:-config.local.properties}"
+TASK_CONFIG="${1:-config.remoto.properties}"
 TASK_JAR="target/barberia-v3-3.0.1.jar"
 if [ ! -f "$TASK_CONFIG" ]; then
   echo "Falta el archivo privado de configuración. Consulte README.md." >&2

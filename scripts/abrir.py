@@ -3,10 +3,10 @@
 import argparse, shutil, subprocess, tempfile, zipfile
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-p=argparse.ArgumentParser();p.add_argument('--check',action='store_true');a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--check',action='store_true');p.add_argument('--local',action='store_true',help='usar la base local de recuperación');a=p.parse_args()
 if not shutil.which('java'):raise SystemExit('Instale Java 21 o superior y compruebe java -version.')
-config=root/'config.local.properties'
-if not config.exists():raise SystemExit('Ejecute primero python scripts/preparar-sistema.py.')
+config=root/('config.local.properties' if a.local else 'config.remoto.properties')
+if not config.exists():raise SystemExit('Falta '+config.name+'. Configure el perfil remoto privado o use --local para recuperación.')
 jar=root/'fadeflow.jar'
 if not jar.exists():jar=root/'target/barberia-v3-3.0.1.jar'
 if not jar.exists():raise SystemExit('Falta el JAR: descargue el ZIP de Releases o ejecute mvn package.')
