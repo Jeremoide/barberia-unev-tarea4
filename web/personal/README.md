@@ -1,3 +1,4 @@
+[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 # Acceso del personal en navegador
 
 Portal web en desarrollo de FadeFlow. Usa la misma base MySQL, cuentas, roles,
@@ -35,6 +36,24 @@ La CA debe haberse verificado con el proveedor. Los modos sin validación TLS so
 se aceptan en `Development` y contra `localhost` o `127.0.0.1`.
 
 ## Estado y despliegue
+
+### Reservas públicas de clientes
+
+El formulario público del portal estará en `/personal/reservar` al alojarlo bajo
+`/personal/`. Permite elegir servicio, barbero activo y una fecha dentro de los
+próximos siete días. El servidor valida la jornada, el precio/duración vigentes,
+los cruces de agenda y del cliente, además de validar los datos antes de guardar.
+La cita aparece como pendiente en la agenda de Recepción y del barbero asignado,
+marcada como «Solicitud web». El formulario aplica protección antifalsificación,
+un campo señuelo y límite de envíos por dirección IP.
+
+Antes de publicar esta función, aplicar `database/10_reservas_publicas.sql` en
+una copia aislada y verificarla con datos sintéticos. La tabla registra el origen
+de cada cita web y permite que reintentar el envío no duplique la cita. La
+confirmación se muestra en pantalla; no se envían correos ni SMS porque FadeFlow
+todavía no tiene un servicio de notificaciones configurado. El portal y esta
+función aún no se han publicado en MyASP; falta la confirmación de soporte sobre
+la configuración segura de la aplicación.
 
 Esta etapa implementa inicio de sesión, verificación TOTP, sesiones protegidas,
 control de acceso por rol, consulta de agenda, clientes, creación y edición de

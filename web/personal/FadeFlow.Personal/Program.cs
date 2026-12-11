@@ -1,3 +1,4 @@
+[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 using System.Security.Claims;
 using System.Globalization;
 using FadeFlow.Personal;
@@ -16,6 +17,7 @@ builder.Services.AddSingleton<StaffSales>();
 builder.Services.AddSingleton<StaffReports>();
 builder.Services.AddSingleton<StaffCombos>();
 builder.Services.AddSingleton<StaffUsers>();
+builder.Services.AddSingleton<PublicReservations>();
 builder.Services.AddAntiforgery(o => o.FormFieldName = "__RequestVerificationToken");
 builder.Services.AddRateLimiter(o =>
 {
@@ -24,6 +26,10 @@ builder.Services.AddRateLimiter(o =>
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
         { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    o.AddPolicy("public-booking", context => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+        { PermitLimit = 5, Window = TimeSpan.FromMinutes(15), QueueLimit = 0 }));
 });
 var keyPath = Environment.GetEnvironmentVariable("FADEFLOW_DATA_PROTECTION_PATH");
 if (!builder.Environment.IsDevelopment() && string.IsNullOrWhiteSpace(keyPath))
@@ -96,6 +102,37 @@ app.UseExceptionHandler(handler => handler.Run(async context =>
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+
+app.MapGet("/reservar", async (HttpContext c, PublicReservations reservations, IAntiforgery anti) =>
+{
+    var choices = await reservations.ChoicesAsync(c.RequestAborted);
+    var token = anti.GetAndStoreTokens(c).RequestToken!;
+    return Html(StaffPages.PublicReservationForm(choices,
+        new("", "", "", 0, 0, "", Guid.NewGuid().ToString("D")), token,
+        c.Request.PathBase.Value, c.Request.Query.ContainsKey("registrada")));
+});
+app.MapPost("/reservar", async (HttpContext c, PublicReservations reservations, IAntiforgery anti) =>
+{
+    if (!await ValidForm(c, anti)) return Results.BadRequest();
+    var form = await c.Request.ReadFormAsync();
+    if (!string.IsNullOrWhiteSpace(form["sitio_web"]))
+        return Results.Redirect(Url(c, "/reservar?registrada=1"));
+    var input = new PublicReservationInput(form["nombre"].ToString(), form["telefono"].ToString(),
+        form["correo"].ToString(), ParseId(form["barbero"].ToString()), ParseId(form["servicio"].ToString()),
+        form["fecha"].ToString(), form["referencia"].ToString());
+    try
+    {
+        await reservations.CreateAsync(input, c.RequestAborted);
+        return Results.Redirect(Url(c, "/reservar?registrada=1"));
+    }
+    catch (ArgumentException error)
+    {
+        var choices = await reservations.ChoicesAsync(c.RequestAborted);
+        return Results.Content(StaffPages.PublicReservationForm(choices, input,
+            anti.GetAndStoreTokens(c).RequestToken!, c.Request.PathBase.Value, error: error.Message),
+            "text/html; charset=utf-8", statusCode: 400);
+    }
+}).RequireRateLimiting("public-booking");
 
 app.MapGet("/entrar", (HttpContext c, IAntiforgery anti) =>
     Html(StaffPages.Login(anti.GetAndStoreTokens(c).RequestToken!, basePath: c.Request.PathBase.Value)));

@@ -1,3 +1,4 @@
+[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 erDiagram
   acceso_log {
     bigint id PK
@@ -146,6 +147,12 @@ erDiagram
     int repetir_dias
     varchar estado
   }
+  reservas_publicas {
+    bigint id PK
+    char referencia UK
+    bigint cita_id FK UK
+    datetime creada
+  }
   reglas_puntos {
     int id PK
     decimal valor_compra
@@ -219,6 +226,7 @@ erDiagram
   proveedores ||--o{ compras : "proveedor_id"
   usuarios ||--o{ compras : "usuario_id"
   citas ||--o{ detalles_factura : "cita_id"
+  citas ||--o| reservas_publicas : "cita_id"
   facturas ||--o{ detalles_factura : "factura_id"
   usuarios ||--o{ empleados : "usuario_id"
   clientes ||--o{ facturas : "cliente_id"

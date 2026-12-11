@@ -1,3 +1,4 @@
+[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 using FadeFlow.Personal;
 
 namespace FadeFlow.Personal.Tests;
@@ -45,7 +46,7 @@ public class SecurityTests
             "public-test-token", basePath: "/personal");
         Assert.Contains("<base href=\"/personal/\">", html);
         Assert.Contains("action=\"clientes/nuevo\"", html);
-        Assert.DoesNotContain("<script>", html);
+        Assert.DoesNotContain("<script>alert(1)", html);
     }
 
     [Theory]

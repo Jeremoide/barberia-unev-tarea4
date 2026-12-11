@@ -1,3 +1,5 @@
+[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
+using System.Globalization;
 using System.Text.Encodings.Web;
 
 namespace FadeFlow.Personal;
@@ -21,7 +23,7 @@ public static class StaffPages
         """;
     private static string Layout(string title, string body, string? basePath = null) => $"""
         <!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#14223b"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="FadeFlow">
-        <meta name="robots" content="noindex,nofollow"><base href="{E((basePath ?? "").TrimEnd('/') + "/")}"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="icons/fadeflow-192.png"><link rel="apple-touch-icon" href="icons/fadeflow-192.png"><title>{E(title)} · FadeFlow</title><style>{Css}</style></head><body><header><strong>FadeFlow</strong><span>Acceso del personal</span></header><main>{body}</main><script>if('serviceWorker' in navigator)navigator.serviceWorker.register(new URL('service-worker.js',document.baseURI),{scope:new URL('.',document.baseURI).pathname}).catch(()=>{});</script></body></html>
+        <meta name="robots" content="noindex,nofollow"><base href="{E((basePath ?? "").TrimEnd('/') + "/")}"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="icons/fadeflow-192.png"><link rel="apple-touch-icon" href="icons/fadeflow-192.png"><title>{E(title)} · FadeFlow</title><style>{Css}</style></head><body><header><strong>FadeFlow</strong><span>Acceso del personal</span></header><main>{body}</main><script>if('serviceWorker' in navigator)navigator.serviceWorker.register(new URL('service-worker.js',document.baseURI),Object.fromEntries([['scope',new URL('.',document.baseURI).pathname]])).catch(Function.prototype);</script></body></html>
         """;
     private static string Error(string? message) => message is null ? "" : $"<p class=\"notice\" role=\"alert\">{E(message)}</p>";
 
@@ -96,7 +98,7 @@ public static class StaffPages
         string? basePath = null, string? notice = null, string? error = null)
     {
         var rows = string.Join("", appointments.Select(a => $"<tr><td>{E(a.Date.ToString("dd/MM/yyyy HH:mm"))}</td>"
-            + $"<td>{E(a.Customer)}</td><td>{E(a.Barber)}</td><td>{E(a.Service)}</td><td>{E(a.Status)}{(a.Paid ? " · PAGADA" : "")}</td>"
+            + $"<td>{E(a.Customer)}</td><td>{E(a.Barber)}</td><td>{E(a.Service)}{(a.PublicBooking ? " · Solicitud web" : "")}</td><td>{E(a.Status)}{(a.Paid ? " · PAGADA" : "")}</td>"
             + $"<td>{(a.Status == "PENDIENTE" ? ServiceActions(user, a, token) : "")}</td></tr>"));
         if (rows.Length == 0) rows = "<tr><td colspan=\"6\">No hay citas en los próximos siete días.</td></tr>";
         var title = user.Role == StaffRoles.Barbero ? "Mi agenda" : "Agenda del personal";
@@ -170,6 +172,41 @@ public static class StaffPages
             <label for="telefono">Teléfono</label><input id="telefono" name="telefono" type="tel" value="{E(input.Phone)}" maxlength="30" required>
             <label for="correo">Correo (opcional)</label><input id="correo" name="correo" type="email" value="{E(input.Email)}" maxlength="254">
             <button type="submit">Guardar cliente</button></form></section>
+            """, basePath);
+    }
+    public static string PublicReservationForm(PublicReservationChoices choices, PublicReservationInput input,
+        string token, string? basePath = null, bool registered = false, string? error = null)
+    {
+        var barbers = string.Join("", choices.Barbers.Select(x =>
+            $"<option value=\"{x.Id}\"{(x.Id == input.EmployeeId ? " selected" : "")}>{E(x.Name)}</option>"));
+        var services = string.Join("", choices.Services.Select(x =>
+            $"<option value=\"{x.Id}\"{(x.Id == input.ServiceId ? " selected" : "")}>{E(x.Name)}</option>"));
+        var now = PublicReservations.BusinessNow();
+        var min = now.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture);
+        var max = now.Date.AddDays(7).AddMinutes(-1).ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture);
+        var message = registered
+            ? "Tu cita quedó registrada como pendiente. Recepción y el barbero asignado la verán en su agenda; el personal revisará la solicitud para confirmarla."
+            : "Elige un servicio, barbero y horario dentro de los próximos siete días. Verificaremos jornada y disponibilidad antes de guardar.";
+        var optionsWarning = choices.Barbers.Count == 0 || choices.Services.Count == 0
+            ? "Por ahora no hay barberos o servicios disponibles para reservar. Contacta directamente a la barbería."
+            : "";
+        return Layout("Reservar una cita", $"""
+            <section class="panel auth"><h1>Reserva tu cita</h1>
+            <p class="notice" role="status">{E(message)}</p>{Error(error)}{(optionsWarning == "" ? "" : Error(optionsWarning))}
+            <form method="post" action="reservar">
+            <input type="hidden" name="__RequestVerificationToken" value="{E(token)}">
+            <input type="hidden" name="referencia" value="{E(input.Reference)}">
+            <div aria-hidden="true" style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden">
+            <label for="sitio_web">Deja este campo vacío</label><input id="sitio_web" name="sitio_web" tabindex="-1" autocomplete="off"></div>
+            <label for="nombre">Nombre</label><input id="nombre" name="nombre" maxlength="150" autocomplete="name" value="{E(input.Name)}" required>
+            <label for="telefono">Teléfono</label><input id="telefono" name="telefono" type="tel" maxlength="30" autocomplete="tel" value="{E(input.Phone)}" required>
+            <label for="correo">Correo (opcional)</label><input id="correo" name="correo" type="email" maxlength="254" autocomplete="email" value="{E(input.Email)}">
+            <label for="servicio">Servicio</label><select id="servicio" name="servicio" required><option value="">Selecciona un servicio</option>{services}</select>
+            <label for="barbero">Barbero</label><select id="barbero" name="barbero" required><option value="">Selecciona un barbero</option>{barbers}</select>
+            <label for="fecha">Fecha y hora</label><input id="fecha" name="fecha" type="datetime-local" min="{min}" max="{max}" value="{E(input.Date)}" required>
+            <button type="submit">Solicitar cita</button></form>
+            <p class="muted">La solicitud aparecerá en la agenda del personal y del barbero que selecciones. Si el horario se ocupa, podrás elegir otro.</p>
+            </section>
             """, basePath);
     }
     public static string Unavailable(string? basePath = null) => Layout("Servicio no disponible",

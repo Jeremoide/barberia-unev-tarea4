@@ -1,3 +1,4 @@
+[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 #!/usr/bin/env python3
 """Prepara una base local de FadeFlow con Docker o Podman."""
 import argparse, base64, json, os, secrets, shutil, subprocess, time
@@ -25,7 +26,7 @@ else:
  if not config.exists(): raise SystemExit('Falta config.local.properties. No se modificaron las credenciales existentes.')
  if f'127.0.0.1:{o.port}/' not in config.read_text(): raise SystemExit('El puerto no coincide con la configuración existente. Repita usando el puerto original.')
 init=state/'init';init.mkdir(exist_ok=True)
-for name in ['01_schema.sql','03_v3.sql','06_turnos.sql','07_comisiones.sql','08_descuentos.sql','09_combos.sql']:shutil.copyfile(ROOT/'database'/name,init/name)
+for name in ['01_schema.sql','03_v3.sql','06_turnos.sql','07_comisiones.sql','08_descuentos.sql','09_combos.sql','10_reservas_publicas.sql']:shutil.copyfile(ROOT/'database'/name,init/name)
 r=subprocess.run([engine,'inspect',o.name],capture_output=True,text=True)
 if r.returncode==0:
  info=json.loads(r.stdout)[0]
