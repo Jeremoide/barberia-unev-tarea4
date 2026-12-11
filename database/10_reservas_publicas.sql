@@ -1,4 +1,3 @@
-[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 -- Registro de origen para las citas solicitadas desde el formulario público.
 -- Aplicar después del esquema FadeFlow 3.0 en una copia aislada y respaldada.
 CREATE TABLE IF NOT EXISTS reservas_publicas (

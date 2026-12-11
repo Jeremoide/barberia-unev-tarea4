@@ -1,4 +1,3 @@
-[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 using System.Globalization;
 using System.Text.Encodings.Web;
 

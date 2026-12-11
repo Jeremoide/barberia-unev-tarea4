@@ -1,4 +1,3 @@
-[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using MySqlConnector;

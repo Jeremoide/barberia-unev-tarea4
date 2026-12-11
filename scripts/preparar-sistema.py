@@ -1,4 +1,3 @@
-[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 #!/usr/bin/env python3
 """Prepara una base local de FadeFlow con Docker o Podman."""
 import argparse, base64, json, os, secrets, shutil, subprocess, time

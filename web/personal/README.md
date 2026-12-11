@@ -1,4 +1,3 @@
-[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 # Acceso del personal en navegador
 
 Portal web en desarrollo de FadeFlow. Usa la misma base MySQL, cuentas, roles,

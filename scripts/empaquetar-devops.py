@@ -1,4 +1,3 @@
-[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 #!/usr/bin/env python3
 """Empaqueta únicamente archivos permitidos; excluye configuración privada."""
 from pathlib import Path
