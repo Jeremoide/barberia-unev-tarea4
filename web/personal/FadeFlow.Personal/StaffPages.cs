@@ -54,6 +54,7 @@ public static class StaffPages
             <div class="card"><h2>Sesión protegida</h2><p>Acceso validado con contraseña y segundo factor.</p></div>
             <div class="card"><h2>Tu ámbito</h2><p>{E(scope)}</p></div></div><p><a href="agenda">Ver agenda de los próximos siete días</a></p>
             {(StaffClients.CanManage(role) ? "<p><a href=\"clientes\">Gestionar clientes</a></p>" : "")}
+            <p><a href="reportes">Consultar reportes</a></p>
             {(StaffScheduling.CanCreate(role) ? "<p><a href=\"caja\">Gestionar mi caja</a></p><p><a href=\"ventas/nueva\">Registrar venta de productos</a></p>" : "")}</section>
             """, basePath);
     }
@@ -63,6 +64,13 @@ public static class StaffPages
         var products=string.Join("",data.Products.Select(x=>$"<label>{E(x.Name)} · {x.Price:C} · disponibles {x.Stock}<input type=\"number\" name=\"producto_{x.Id}\" min=\"0\" max=\"10000\" value=\"0\" {(x.Stock==0?"disabled":"")}></label>"));
         var msg=sold?"Venta registrada; inventario, caja y puntos actualizados.":"";
         return Layout("Nueva venta",$"<nav><a href=\"\">← Panel</a></nav><section class=\"panel auth\"><h1>Venta de productos</h1>{Error(error)}{(msg==""?"":$"<p class=\"notice\">{msg}</p>")}<form method=\"post\" action=\"ventas/nueva\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"{E(token)}\"><label>Cliente<select name=\"cliente\" required><option value=\"\">Seleccione</option>{clients}</select></label><h2>Productos y cantidades</h2>{products}<label>Método de pago<select name=\"metodo\"><option>EFECTIVO</option><option>TARJETA</option><option>TRANSFERENCIA</option></select></label><label>Efectivo recibido (para pagos en efectivo)<input type=\"number\" min=\"0\" step=\"0.01\" name=\"recibido\" value=\"0\" required></label><button>Registrar venta</button></form></section>",basePath);
+    }
+    public static string Reports(StaffIdentity user,ReportData? report,string token,string from,string to,string kind,string? basePath=null,string? error=null)
+    {
+        var kinds=new[]{"Citas","Comisiones","Ventas","Caja","Inventario"}.Where(k=>StaffReports.Allowed(user.Role,k));
+        var opts=string.Join("",kinds.Select(k=>$"<option {(k==kind?"selected":"")}>{k}</option>"));
+        string table="";if(report is not null){var head=string.Join("",report.Columns.Select(x=>$"<th>{E(x)}</th>"));var rows=string.Join("",report.Rows.Select(row=>$"<tr>{string.Join("",row.Select(value=>$"<td>{E(value)}</td>"))}</tr>"));if(rows=="")rows=$"<tr><td colspan=\"{report.Columns.Count}\">Sin resultados para el período.</td></tr>";table=$"<div class=\"table-wrap\"><table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>";}
+        return Layout("Reportes",$"<nav><a href=\"\">← Panel</a></nav><section class=\"panel\"><h1>Reportes</h1>{Error(error)}<form method=\"get\" action=\"reportes\"><label>Tipo<select name=\"tipo\">{opts}</select></label><label>Desde<input type=\"date\" name=\"desde\" value=\"{E(from)}\" required></label><label>Hasta<input type=\"date\" name=\"hasta\" value=\"{E(to)}\" required></label><button>Consultar</button></form>{table}</section>",basePath);
     }
     public static string Cash(StaffIdentity user, CashStatus state, string token, string? basePath=null, string? message=null, string? error=null)
     {

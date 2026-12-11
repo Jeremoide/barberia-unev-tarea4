@@ -13,6 +13,7 @@ builder.Services.AddSingleton<StaffClients>();
 builder.Services.AddSingleton<StaffScheduling>();
 builder.Services.AddSingleton<StaffCash>();
 builder.Services.AddSingleton<StaffSales>();
+builder.Services.AddSingleton<StaffReports>();
 builder.Services.AddAntiforgery(o => o.FormFieldName = "__RequestVerificationToken");
 builder.Services.AddRateLimiter(o =>
 {
@@ -141,6 +142,12 @@ app.MapGet("/caja", async (HttpContext c, StaffAuth auth, StaffCash cash, IAntif
 app.MapGet("/ventas/nueva",async(HttpContext c,StaffAuth auth,StaffSales sales,IAntiforgery anti)=>{
  var u=await CurrentStaff(c,auth);if(u is null||!StaffScheduling.CanCreate(u.Role))return Forbidden(c);
  return Html(StaffPages.SaleForm(await sales.ChoicesAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value));
+}).RequireAuthorization();
+app.MapGet("/reportes",async(HttpContext c,StaffAuth auth,StaffReports reports,IAntiforgery anti)=>{
+ var u=await CurrentStaff(c,auth);if(u is null)return Forbidden(c);var kind=c.Request.Query["tipo"].ToString();if(!StaffReports.Allowed(u.Role,kind))kind=u.Role==StaffRoles.Barbero?"Comisiones":"Citas";
+ var today=DateOnly.FromDateTime(DateTime.Today);var from=DateOnly.TryParse(c.Request.Query["desde"],out var f)?f:today;var to=DateOnly.TryParse(c.Request.Query["hasta"],out var t)?t:today;ReportData? data=null;string? error=null;
+ try{data=await reports.GetAsync(u,kind,from,to,c.RequestAborted);}catch(ArgumentException e){error=e.Message;}
+ return Html(StaffPages.Reports(u,data,anti.GetAndStoreTokens(c).RequestToken!,from.ToString("yyyy-MM-dd"),to.ToString("yyyy-MM-dd"),kind,c.Request.PathBase.Value,error));
 }).RequireAuthorization();
 app.MapPost("/ventas/nueva",async(HttpContext c,StaffAuth auth,StaffSales sales,IAntiforgery anti)=>{
  if(!await ValidForm(c,anti))return Results.BadRequest();var u=await CurrentStaff(c,auth);if(u is null||!StaffScheduling.CanCreate(u.Role))return Forbidden(c);
