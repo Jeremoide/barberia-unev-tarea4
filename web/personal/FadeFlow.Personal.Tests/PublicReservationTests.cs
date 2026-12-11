@@ -34,7 +34,7 @@ public class PublicReservationTests
 
         Assert.DoesNotContain("<img src=x", html);
         Assert.DoesNotContain("<script>barbero", html);
-        Assert.Contains("Tu cita está confirmada", html);
+        Assert.Contains("Tu cita está confirmada", System.Net.WebUtility.HtmlDecode(html));
         Assert.Contains("type=\"datetime-local\"", html);
     }
 
