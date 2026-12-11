@@ -27,3 +27,6 @@ __pycache__/
 # Estado privado de FadeFlow
 .fadeflow/
 Barberia_Detalle_de_Accesos.pdf
+web/personal/**/bin/
+web/personal/**/obj/
+web/personal/**/appsettings.*.json

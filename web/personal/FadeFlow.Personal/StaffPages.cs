@@ -1,0 +1,71 @@
+using System.Text.Encodings.Web;
+
+namespace FadeFlow.Personal;
+
+public static class StaffPages
+{
+    private static string E(string value) => HtmlEncoder.Default.Encode(value);
+    private const string Css = """
+        :root{font-family:Inter,'Segoe UI',sans-serif;color:#eef3fa;background:#0f172a}*{box-sizing:border-box}
+        body{margin:0;min-height:100vh}a{color:#a9c8ff}header{display:flex;justify-content:space-between;gap:1rem;padding:1rem 1.5rem;background:#14223b;border-bottom:1px solid #334b6a}
+        header strong{font-size:1.2rem}header span,.muted{color:#b9c8da}main{width:min(100% - 2rem,960px);margin:3rem auto}
+        .panel{background:#192b49;border:1px solid #385272;border-radius:16px;padding:2rem;box-shadow:0 15px 40px #0003}.auth{max-width:430px;margin:0 auto}
+        h1{font-size:1.8rem;margin:.2rem 0 1.5rem}h2{font-size:1.2rem}label{display:block;margin:1rem 0 .4rem}
+        input:not([type=hidden]){width:100%;padding:.85rem;border:1px solid #6480a2;border-radius:9px;background:#101e35;color:white;font:inherit}
+        input:focus{outline:2px solid #78a9ff}button{border:0;border-radius:9px;padding:.85rem 1.1rem;background:#2970e2;color:white;font:inherit;font-weight:700;cursor:pointer}
+        button:hover{background:#3c84f3}.auth button{width:100%;margin-top:1.4rem}.notice{padding:.8rem 1rem;border:1px solid #e9af51;color:#ffd38a;border-radius:9px;margin-bottom:1rem}
+        .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:1rem}.card{padding:1.2rem;background:#10213b;border:1px solid #385272;border-radius:12px}.card p{color:#b9c8da;margin-bottom:0}
+        .table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:580px}th,td{text-align:left;padding:.8rem;border-bottom:1px solid #385272}th{color:#b9c8da}nav{margin-bottom:1.2rem}
+        .exit{float:right}.exit button{background:#344f72;padding:.6rem .9rem}@media(max-width:600px){header{flex-direction:column}main{margin:1.5rem auto}.panel{padding:1.3rem}}
+        """;
+    private static string Layout(string title, string body) => $"""
+        <!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
+        <title>{E(title)} · FadeFlow</title><style>{Css}</style></head><body><header><strong>FadeFlow</strong><span>Acceso del personal</span></header><main>{body}</main></body></html>
+        """;
+    private static string Error(string? message) => message is null ? "" : $"<p class=\"notice\" role=\"alert\">{E(message)}</p>";
+
+    public static string Login(string token, string? message = null) => Layout("Iniciar sesión", $"""
+        <section class="panel auth"><h1>Iniciar sesión</h1><p class="muted">Utiliza tu cuenta de FadeFlow.</p>{Error(message)}
+        <form method="post" action="/entrar"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}">
+        <label for="usuario">Usuario</label><input id="usuario" name="usuario" autocomplete="username" maxlength="30" required>
+        <label for="password">Contraseña</label><input id="password" type="password" name="password" autocomplete="current-password" required>
+        <button type="submit">Continuar</button></form></section>
+        """);
+    public static string Verify(string token, string? message = null) => Layout("Verificar acceso", $"""
+        <section class="panel auth"><h1>Verificar acceso</h1><p class="muted">Escribe el código de seis dígitos de tu aplicación de autenticación.</p>{Error(message)}
+        <form method="post" action="/verificar"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}">
+        <label for="codigo">Código</label><input id="codigo" name="codigo" inputmode="numeric" pattern="[0-9][0-9][0-9][0-9][0-9][0-9]" maxlength="6" autocomplete="one-time-code" required>
+        <button type="submit">Entrar</button></form><p><a href="/entrar">Volver al inicio</a></p></section>
+        """);
+    public static string Home(string name, string role, string token)
+    {
+        string scope = role switch
+        {
+            StaffRoles.Administrador => "Administración, operaciones y reportes",
+            StaffRoles.Encargado => "Operación diaria y supervisión",
+            StaffRoles.Recepcionista => "Agenda, clientes y caja",
+            StaffRoles.Barbero => "Agenda y comisiones propias",
+            _ => "Acceso restringido"
+        };
+        return Layout("Panel del personal", $"""
+            <section class="panel"><form class="exit" method="post" action="/salir"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}"><button type="submit">Salir</button></form>
+            <h1>Bienvenido, {E(name)}</h1><p class="muted">Rol: {E(role)}</p><div class="grid">
+            <div class="card"><h2>Sesión protegida</h2><p>Acceso validado con contraseña y segundo factor.</p></div>
+            <div class="card"><h2>Tu ámbito</h2><p>{E(scope)}</p></div></div><p><a href="/agenda">Ver agenda de los próximos siete días</a></p></section>
+            """);
+    }
+    public static string Agenda(StaffIdentity user, IReadOnlyList<StaffAppointment> appointments, string token)
+    {
+        var rows = string.Join("", appointments.Select(a => $"<tr><td>{E(a.Date.ToString("dd/MM/yyyy HH:mm"))}</td>"
+            + $"<td>{E(a.Customer)}</td><td>{E(a.Barber)}</td><td>{E(a.Service)}</td><td>{E(a.Status)}</td></tr>"));
+        if (rows.Length == 0) rows = "<tr><td colspan=\"5\">No hay citas en los próximos siete días.</td></tr>";
+        var title = user.Role == StaffRoles.Barbero ? "Mi agenda" : "Agenda del personal";
+        return Layout(title, $"""
+            <nav><a href="/">← Panel</a></nav><section class="panel"><form class="exit" method="post" action="/salir"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}"><button type="submit">Salir</button></form>
+            <h1>{E(title)}</h1><p class="muted">Citas de los próximos siete días. Se muestran hasta 100 por fecha.</p>
+            <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Barbero</th><th>Servicio</th><th>Estado</th></tr></thead><tbody>{rows}</tbody></table></div></section>
+            """);
+    }
+    public static string Unavailable() => Layout("Servicio no disponible",
+        "<section class=\"panel auth\"><h1>Servicio no disponible</h1><p>Intenta de nuevo más tarde.</p></section>");
+}
