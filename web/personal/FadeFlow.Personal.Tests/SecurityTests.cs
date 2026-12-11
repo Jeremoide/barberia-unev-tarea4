@@ -110,7 +110,7 @@ public class SecurityTests
         Assert.Contains("class=\"workspace-side\"", html);
         Assert.Contains("class=\"kpis\"", html);
         Assert.Contains("Servicios reservados", html);
-        Assert.Contains("Citas por día", html);
+        Assert.Contains("Citas por d&#xED;a", html);
         Assert.Contains("href=\"agenda\"", html);
         Assert.Contains("href=\"reportes\"", html);
         Assert.Equal(canManageClients, html.Contains("href=\"clientes\""));
