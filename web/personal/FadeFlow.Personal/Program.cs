@@ -14,6 +14,7 @@ builder.Services.AddSingleton<StaffScheduling>();
 builder.Services.AddSingleton<StaffCash>();
 builder.Services.AddSingleton<StaffSales>();
 builder.Services.AddSingleton<StaffReports>();
+builder.Services.AddSingleton<StaffCombos>();
 builder.Services.AddAntiforgery(o => o.FormFieldName = "__RequestVerificationToken");
 builder.Services.AddRateLimiter(o =>
 {
@@ -148,6 +149,16 @@ app.MapGet("/reportes",async(HttpContext c,StaffAuth auth,StaffReports reports,I
  var today=DateOnly.FromDateTime(DateTime.Today);var from=DateOnly.TryParse(c.Request.Query["desde"],out var f)?f:today;var to=DateOnly.TryParse(c.Request.Query["hasta"],out var t)?t:today;ReportData? data=null;string? error=null;
  try{data=await reports.GetAsync(u,kind,from,to,c.RequestAborted);}catch(ArgumentException e){error=e.Message;}
  return Html(StaffPages.Reports(u,data,anti.GetAndStoreTokens(c).RequestToken!,from.ToString("yyyy-MM-dd"),to.ToString("yyyy-MM-dd"),kind,c.Request.PathBase.Value,error));
+}).RequireAuthorization();
+app.MapGet("/combos",async(HttpContext c,StaffAuth auth,StaffCombos combos,IAntiforgery anti)=>{
+ var u=await CurrentStaff(c,auth);if(u is null||!StaffScheduling.CanCreate(u.Role))return Forbidden(c);
+ return Html(StaffPages.ComboForm(await combos.ChoicesAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,c.Request.Query.ContainsKey("vendido")));
+}).RequireAuthorization();
+app.MapPost("/combos",async(HttpContext c,StaffAuth auth,StaffCombos combos,IAntiforgery anti)=>{
+ if(!await ValidForm(c,anti))return Results.BadRequest();var u=await CurrentStaff(c,auth);if(u is null||!StaffScheduling.CanCreate(u.Role))return Forbidden(c);var f=await c.Request.ReadFormAsync();
+ if(!long.TryParse(f["combo"],out var combo)||!long.TryParse(f["cliente"],out var client)||!long.TryParse(f["barbero"],out var barber)||!decimal.TryParse(f["recibido"],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var received))return Results.BadRequest("Datos inválidos.");
+ try{await combos.SellAsync(u,combo,client,barber,f["metodo"].ToString(),received,c.RequestAborted);}catch(ArgumentException e){return Results.Content(StaffPages.ComboForm(await combos.ChoicesAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,error:e.Message),"text/html; charset=utf-8",statusCode:400);}
+ return Results.Redirect(Url(c,"/combos?vendido=1"));
 }).RequireAuthorization();
 app.MapPost("/ventas/nueva",async(HttpContext c,StaffAuth auth,StaffSales sales,IAntiforgery anti)=>{
  if(!await ValidForm(c,anti))return Results.BadRequest();var u=await CurrentStaff(c,auth);if(u is null||!StaffScheduling.CanCreate(u.Role))return Forbidden(c);

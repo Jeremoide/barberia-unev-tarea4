@@ -55,7 +55,7 @@ public static class StaffPages
             <div class="card"><h2>Tu ámbito</h2><p>{E(scope)}</p></div></div><p><a href="agenda">Ver agenda de los próximos siete días</a></p>
             {(StaffClients.CanManage(role) ? "<p><a href=\"clientes\">Gestionar clientes</a></p>" : "")}
             <p><a href="reportes">Consultar reportes</a></p>
-            {(StaffScheduling.CanCreate(role) ? "<p><a href=\"caja\">Gestionar mi caja</a></p><p><a href=\"ventas/nueva\">Registrar venta de productos</a></p>" : "")}</section>
+            {(StaffScheduling.CanCreate(role) ? "<p><a href=\"caja\">Gestionar mi caja</a></p><p><a href=\"ventas/nueva\">Registrar venta de productos</a></p><p><a href=\"combos\">Registrar venta de combo</a></p>" : "")}</section>
             """, basePath);
     }
     public static string SaleForm(SaleData data,string token,string? basePath=null,string? error=null,bool sold=false)
@@ -71,6 +71,13 @@ public static class StaffPages
         var opts=string.Join("",kinds.Select(k=>$"<option {(k==kind?"selected":"")}>{k}</option>"));
         string table="";if(report is not null){var head=string.Join("",report.Columns.Select(x=>$"<th>{E(x)}</th>"));var rows=string.Join("",report.Rows.Select(row=>$"<tr>{string.Join("",row.Select(value=>$"<td>{E(value)}</td>"))}</tr>"));if(rows=="")rows=$"<tr><td colspan=\"{report.Columns.Count}\">Sin resultados para el período.</td></tr>";table=$"<div class=\"table-wrap\"><table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>";}
         return Layout("Reportes",$"<nav><a href=\"\">← Panel</a></nav><section class=\"panel\"><h1>Reportes</h1>{Error(error)}<form method=\"get\" action=\"reportes\"><label>Tipo<select name=\"tipo\">{opts}</select></label><label>Desde<input type=\"date\" name=\"desde\" value=\"{E(from)}\" required></label><label>Hasta<input type=\"date\" name=\"hasta\" value=\"{E(to)}\" required></label><button>Consultar</button></form>{table}</section>",basePath);
+    }
+    public static string ComboForm(ComboData data,string token,string? basePath=null,bool sold=false,string? error=null)
+    {
+        var clients=string.Join("",data.Clients.Select(x=>$"<option value=\"{x.Id}\">{E(x.Name)}</option>"));
+        var combos=string.Join("",data.Combos.Select(x=>$"<option value=\"{x.Id}\">{E(x.Name)} · {x.Price:C}{(x.HasServices?" · incluye servicios":"")}</option>"));
+        var barbers=string.Join("",data.Barbers.Select(x=>$"<option value=\"{x.Id}\">{E(x.Name)}</option>"));
+        return Layout("Venta de combo",$"<nav><a href=\"\">← Panel</a></nav><section class=\"panel auth\"><h1>Venta de combo</h1>{Error(error)}{(sold?"<p class=\"notice\">Combo vendido; caja, existencias, comisiones y puntos actualizados.</p>":"")}<form method=\"post\" action=\"combos\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"{E(token)}\"><label>Combo<select name=\"combo\" required><option value=\"\">Seleccione</option>{combos}</select></label><label>Cliente<select name=\"cliente\" required><option value=\"\">Seleccione</option>{clients}</select></label><label>Barbero (si el combo incluye servicios)<select name=\"barbero\"><option value=\"0\">No aplica</option>{barbers}</select></label><label>Método de pago<select name=\"metodo\"><option>EFECTIVO</option><option>TARJETA</option><option>TRANSFERENCIA</option></select></label><label>Efectivo recibido<input type=\"number\" name=\"recibido\" min=\"0\" step=\"0.01\" value=\"0\" required></label><button>Vender combo</button></form></section>",basePath);
     }
     public static string Cash(StaffIdentity user, CashStatus state, string token, string? basePath=null, string? message=null, string? error=null)
     {

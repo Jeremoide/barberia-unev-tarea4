@@ -40,8 +40,9 @@ Esta etapa implementa inicio de sesión, verificación TOTP, sesiones protegidas
 control de acceso por rol, consulta de agenda, clientes, creación y edición de
 citas pendientes, cancelación antes de iniciar, e inicio/finalización de
 atenciones y cobro de citas completadas con caja previamente abierta. Gestionar
-caja de otros usuarios, ventas de productos, inventario y gestión de usuarios aún
-requiere la aplicación de escritorio. Finalizar una atención en la web no registra
+caja de otros usuarios, inventario y gestión de usuarios aún requiere la
+aplicación de escritorio. Las ventas de combos sí están disponibles en el portal;
+la creación y edición de su catálogo continúa en escritorio. Finalizar una atención en la web no registra
 un pago.
 La aplicación de escritorio sigue siendo necesaria para esas operaciones y para
 inscribir el segundo factor.
