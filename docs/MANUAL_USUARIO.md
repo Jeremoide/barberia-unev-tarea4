@@ -1,8 +1,8 @@
-# Manual de usuario de Barbería 3.0
+# Manual de usuario de FadeFlow
 
 ## Iniciar
 
-Prepare y abra la demo siguiendo el Inicio rápido del README. Ingrese con la cuenta de práctica de su rol y vincule Authenticator en el primer acceso. No comparta el QR ni la clave de la base. Use Cerrar sesión al terminar.
+Abra FadeFlow e inicie sesión con la cuenta empresarial que le haya asignado el administrador. Las cuentas nuevas deben vincular su segundo factor en la aplicación de escritorio antes de ingresar al portal web. No comparta el QR ni las claves de acceso. Use Cerrar sesión al terminar.
 
 ## Agenda y clientes
 

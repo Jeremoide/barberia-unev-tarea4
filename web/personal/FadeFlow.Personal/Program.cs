@@ -16,6 +16,7 @@ builder.Services.AddSingleton<StaffSales>();
 builder.Services.AddSingleton<StaffReports>();
 builder.Services.AddSingleton<StaffCombos>();
 builder.Services.AddSingleton<StaffUsers>();
+builder.Services.AddSingleton<StaffDashboard>();
 builder.Services.AddSingleton<PublicReservations>();
 builder.Services.AddAntiforgery(o => o.FormFieldName = "__RequestVerificationToken");
 builder.Services.AddRateLimiter(o =>
@@ -172,9 +173,23 @@ app.MapPost("/verificar", async (HttpContext c, StaffAuth auth, IAntiforgery ant
         new AuthenticationProperties { IsPersistent = false, ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(30) });
     return Results.Redirect(Url(c, "/"));
 }).RequireRateLimiting("login");
-app.MapGet("/", (HttpContext c, IAntiforgery anti) =>
-    Html(StaffPages.Home(c.User.FindFirstValue(ClaimTypes.Name) ?? "Personal",
-        c.User.FindFirstValue(ClaimTypes.Role) ?? "", anti.GetAndStoreTokens(c).RequestToken!, c.Request.PathBase.Value)))
+app.MapGet("/", async (HttpContext c, StaffAuth auth, StaffDashboard dashboard, IAntiforgery anti) =>
+{
+    var user = await CurrentStaff(c, auth);
+    if (user is null) return Forbidden(c);
+    var today = DateOnly.FromDateTime(PublicReservations.BusinessNow());
+    var from = DateOnly.TryParse(c.Request.Query["desde"], out var parsedFrom) ? parsedFrom : today.AddDays(-6);
+    var to = DateOnly.TryParse(c.Request.Query["hasta"], out var parsedTo) ? parsedTo : today;
+    try
+    {
+        var data = await dashboard.GetAsync(user, from, to, c.RequestAborted);
+        return Html(StaffPages.Home(user, data, anti.GetAndStoreTokens(c).RequestToken!, from, to, c.Request.PathBase.Value));
+    }
+    catch (ArgumentException error)
+    {
+        return Results.BadRequest(error.Message);
+    }
+})
     .RequireAuthorization();
 app.MapGet("/agenda", async (HttpContext c, StaffAuth auth, IAntiforgery anti) =>
 {

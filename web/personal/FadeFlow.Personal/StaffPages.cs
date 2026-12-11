@@ -18,9 +18,10 @@ public static class StaffPages
         .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:1rem}.card{padding:1.2rem;background:#10213b;border:1px solid #385272;border-radius:12px}.card p{color:#b9c8da;margin-bottom:0}
         .dashboard-panel{padding:clamp(1.25rem,3vw,2.25rem)}.dashboard-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;margin-bottom:1.6rem}.dashboard-heading h1{margin:.2rem 0 .5rem}.eyebrow{margin:0;color:#8fb5f4;text-transform:uppercase;font-size:.75rem;font-weight:700;letter-spacing:.12em}.dashboard-heading .exit{float:none}.dashboard-heading .exit button{margin:0}.dashboard-summary{margin-bottom:2rem}.dashboard-summary .card{min-height:112px}.dashboard-summary h2{margin:.1rem 0 .55rem}.dashboard-section{border-top:1px solid #385272;padding-top:1.5rem}.section-heading{margin-bottom:1rem}.section-heading h2{margin:0 0 .35rem}.section-heading p{margin:0;color:#b9c8da}
         .quick-links{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}.quick-link{display:flex;align-items:center;gap:.85rem;min-height:82px;padding:1rem;background:#10213b;border:1px solid #385272;border-radius:12px;color:#eef3fa;text-decoration:none;transition:background .18s,border-color .18s,transform .18s}.quick-link:hover{background:#182f50;border-color:#6591c9;transform:translateY(-2px)}.quick-link:focus-visible{outline:3px solid #8fb5f4;outline-offset:2px}.quick-link-icon{display:grid;place-items:center;flex:0 0 40px;height:40px;border-radius:10px;background:#203c64;color:#a9c8ff;font-weight:800}.quick-link-copy{min-width:0}.quick-link-copy strong{display:block}.quick-link-copy small{display:block;margin-top:.25rem;color:#b9c8da}.quick-link-arrow{margin-left:auto;color:#a9c8ff;font-size:1.25rem}
+        body:has(.workspace)>header{display:none}body:has(.workspace)>main{width:100%;max-width:none;margin:0;padding:0}.workspace{width:100%;max-width:none;margin:0;display:grid;grid-template-columns:210px minmax(0,1fr);min-height:100vh}.workspace-side{padding:1rem;background:#111e33;border-right:1px solid #334b6a}.workspace-side nav{position:sticky;top:1rem;display:grid;gap:.35rem}.workspace-side a{display:flex;gap:.7rem;align-items:center;padding:.75rem .85rem;border-radius:9px;text-decoration:none;color:#dce8f6;font-weight:650}.workspace-side a:hover,.workspace-side a[aria-current=page]{background:#19475e;color:#fff}.side-icon{color:#43c6da;font-size:1.1rem}.workspace-content{width:auto;max-width:none;min-width:0;margin:0;padding:1.4rem clamp(1rem,2vw,2rem);overflow:hidden}.workspace-top{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin-bottom:1.25rem}.workspace-top form{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}.workspace-top label{margin:0}.workspace-top input{width:auto;padding:.65rem}.workspace-top .spacer{flex:1}.workspace-title{margin:0 auto 1rem 0}.workspace-title h1{margin:0 0 .3rem}.kpis{display:grid;grid-template-columns:repeat(4,minmax(140px,1fr));gap:.8rem;margin-bottom:1rem}.kpi{padding:1rem 1.1rem;background:#1d2a3d;border:1px solid #344a66;border-radius:14px;min-width:0}.kpi span{display:block;color:#dce8f6;font-size:.9rem}.kpi strong{display:block;font-size:1.8rem;margin-top:.45rem;color:#66d8e6}.kpi:nth-child(2) strong{color:#9fb7ff}.kpi:nth-child(3) strong{color:#d0a8ff}.kpi:nth-child(4) strong{color:#ff91b0}.dashboard-actions{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin:1rem 0}.alerts{display:flex;flex-wrap:wrap;gap:.55rem 1rem;color:#ffd38a;margin:1rem 0}.dashboard-charts{display:grid;grid-template-columns:1fr;gap:.8rem}.chart{padding:1rem 1.25rem;background:#1d2a3d;border-radius:14px;min-width:0}.chart h2{text-align:center;margin:.1rem 0 1rem}.bars{display:flex;align-items:end;gap:.55rem;height:155px;overflow-x:auto;border-bottom:1px solid #546983;padding:.2rem .4rem 0}.bar-item{height:100%;min-width:44px;flex:1;display:flex;flex-direction:column;justify-content:end;align-items:center;gap:.35rem;color:#b9c8da;font-size:.72rem}.bar{width:min(100%,34px);min-height:3px;background:#2861ce;border-radius:4px 4px 0 0}.chart-note{color:#b9c8da;text-align:center;font-size:.78rem;margin:.55rem 0 0}.workspace .panel{padding:1.15rem;margin-top:1rem}.workspace .table-wrap{max-width:100%}.role-caption{color:#b9c8da;margin:.2rem 0 0}
         .table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:580px}th,td{text-align:left;padding:.8rem;border-bottom:1px solid #385272}th{color:#b9c8da}nav{margin-bottom:1.2rem}
         .actions{display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;margin:1.2rem 0}.actions input{max-width:360px}.button-link{display:inline-block;padding:.8rem 1rem;border-radius:9px;background:#2970e2;color:white;text-decoration:none;font-weight:700}.button-link:hover{background:#3c84f3}.inline-form{display:inline}.inline-form button{padding:.5rem .7rem;white-space:nowrap}
-        .exit{float:right}.exit button{background:#344f72;padding:.6rem .9rem}@media(max-width:600px){header{flex-direction:row;align-items:center}header span{font-size:.9rem}main{margin:1.25rem auto}.panel{padding:1.3rem}.dashboard-heading{align-items:center}.dashboard-heading h1{font-size:1.5rem}.quick-links{grid-template-columns:1fr}}
+        .exit{float:right}.exit button{background:#344f72;padding:.6rem .9rem}@media(max-width:850px){.workspace{grid-template-columns:1fr}.workspace-side{padding:.45rem .75rem;border-right:0;border-bottom:1px solid #334b6a}.workspace-side nav{position:static;display:flex;overflow-x:auto;gap:.25rem}.workspace-side a{white-space:nowrap}.workspace-content{padding:1rem}.kpis{grid-template-columns:repeat(2,minmax(130px,1fr))}}@media(max-width:600px){header{flex-direction:row;align-items:center}header span{font-size:.9rem}main{margin:1.25rem auto}.panel{padding:1.3rem}.dashboard-heading{align-items:center}.dashboard-heading h1{font-size:1.5rem}.quick-links{grid-template-columns:1fr}.workspace{min-height:calc(100vh - 58px)}.workspace-content{padding:.8rem}.workspace-top{align-items:stretch}.workspace-top form{width:100%}.workspace-top form label{flex:1}.workspace-top input{width:100%}.kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem}.kpi{padding:.8rem}.kpi strong{font-size:1.4rem}.bars{height:125px}.chart{padding:.8rem}.workspace .panel{padding:.8rem}}
         """;
     private static string Layout(string title, string body, string? basePath = null) => $"""
         <!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#14223b"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="FadeFlow">
@@ -41,9 +42,10 @@ public static class StaffPages
         <label for="codigo">Código</label><input id="codigo" name="codigo" inputmode="numeric" pattern="[0-9][0-9][0-9][0-9][0-9][0-9]" maxlength="6" autocomplete="one-time-code" required>
         <button type="submit">Entrar</button></form><p><a href="entrar">Volver al inicio</a></p></section>
         """, basePath);
-    public static string Home(string name, string role, string token, string? basePath = null)
+    public static string Home(StaffIdentity user, StaffDashboardData data, string token,
+        DateOnly from, DateOnly to, string? basePath = null)
     {
-        string scope = role switch
+        string scope = user.Role switch
         {
             StaffRoles.Administrador => "Administración, operaciones y reportes",
             StaffRoles.Encargado => "Operación diaria y supervisión",
@@ -51,33 +53,39 @@ public static class StaffPages
             StaffRoles.Barbero => "Agenda y comisiones propias",
             _ => "Acceso restringido"
         };
-        var links = new List<(string Title, string Description, string Href, string Icon)>
+        var links = new List<(string Title, string Href, string Icon)> { ("Dashboard", "", "▦"), (user.Role == StaffRoles.Barbero ? "Mi agenda" : "Citas", "agenda", "▣") };
+        if (StaffClients.CanManage(user.Role)) links.Add(("Clientes", "clientes", "♙"));
+        links.Add(("Reportes", "reportes", "▤"));
+        if (StaffReports.Allowed(user.Role, "Comisiones")) links.Add(("Comisiones", "reportes?tipo=Comisiones", "▤"));
+        if (StaffUsers.CanManage(user.Role)) links.Add(("Usuarios", "usuarios", "♙"));
+        if (StaffScheduling.CanCreate(user.Role))
         {
-            ("Mi agenda", "Citas de los próximos siete días", "agenda", "AG")
-        };
-        if (StaffClients.CanManage(role))
-            links.Add(("Clientes", "Buscar, añadir y actualizar clientes", "clientes", "CL"));
-        links.Add(("Reportes", "Consultar la actividad disponible para tu rol", "reportes", "RP"));
-        if (StaffUsers.CanManage(role))
-            links.Add(("Usuarios", "Administrar cuentas y permisos", "usuarios", "US"));
-        if (StaffScheduling.CanCreate(role))
-        {
-            links.Add(("Mi caja", "Abrir, revisar y cerrar tu caja", "caja", "CJ"));
-            links.Add(("Venta de productos", "Registrar una venta en caja", "ventas/nueva", "VP"));
-            links.Add(("Venta de combos", "Cobrar un combo de servicios y productos", "combos", "VC"));
+            links.Add(("Caja", "caja", "▤")); links.Add(("Ventas", "ventas/nueva", "▤")); links.Add(("Combos", "combos", "▤"));
         }
-        var quickLinks = string.Join("", links.Select(link => $"""
-            <a class="quick-link" href="{E(link.Href)}"><span class="quick-link-icon" aria-hidden="true">{E(link.Icon)}</span>
-            <span class="quick-link-copy"><strong>{E(link.Title)}</strong><small>{E(link.Description)}</small></span><span class="quick-link-arrow" aria-hidden="true">›</span></a>
-            """));
-        return Layout("Panel del personal", $"""
-            <section class="panel dashboard-panel">
-            <div class="dashboard-heading"><div><p class="eyebrow">FadeFlow · Área de trabajo</p><h1>Bienvenido, {E(name)}</h1><p class="muted">{E(role)} · {E(scope)}</p></div>
-            <form class="exit" method="post" action="salir"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}"><button type="submit">Salir</button></form></div>
-            <div class="grid dashboard-summary"><div class="card"><h2>Sesión protegida</h2><p>Tu acceso se validó con contraseña y segundo factor.</p></div>
-            <div class="card"><h2>Permisos de tu rol</h2><p>{E(scope)}</p></div></div>
-            <section class="dashboard-section" aria-labelledby="quick-links-title"><div class="section-heading"><h2 id="quick-links-title">Accesos directos</h2><p>Elige una sección para continuar.</p></div>
-            <div class="grid quick-links">{quickLinks}</div></section></section>
+        var sidebar = string.Join("", links.Select((x, i) => $"<a href=\"{E(x.Href)}\"{(i == 0 ? " aria-current=\"page\"" : "")}><span class=\"side-icon\" aria-hidden=\"true\">{E(x.Icon)}</span>{E(x.Title)}</a>"));
+        var kpis = string.Join("", data.Kpis.Select(k => $"<article class=\"kpi\"><span>{E(k.Label)}</span><strong>{(k.Currency ? k.Value.ToString("N2", CultureInfo.GetCultureInfo("es-DO")) : k.Value.ToString("N0", CultureInfo.InvariantCulture))}{(k.Currency ? " RD$" : "")}</strong></article>"));
+        string Chart(string title, IReadOnlyList<DashboardPoint> points, string footer)
+        {
+            var max = Math.Max(1, points.Count == 0 ? 1 : points.Max(x => x.Value));
+            var bars = points.Count == 0 ? "<p class=\"muted\">Sin datos para este período.</p>" : string.Join("", points.Select(p => $"<div class=\"bar-item\" title=\"{E(p.Label)}: {p.Value}\"><span>{p.Value}</span><div class=\"bar\" style=\"height:{Math.Max(2, p.Value * 100 / max)}%\"></div><span>{E(p.Label)}</span></div>"));
+            return $"<section class=\"chart\"><h2>{E(title)}</h2><div class=\"bars\" role=\"img\" aria-label=\"{E(title)}\">{bars}</div><p class=\"chart-note\">{E(footer)}</p></section>";
+        }
+        var alerts = string.Join(" <span aria-hidden=\"true\">•</span> ", data.Alerts.Select(a => $"<span>{E(a.Key)}: {E(a.Value.ToString("N2", CultureInfo.GetCultureInfo("es-DO")))}</span>"));
+        var activityRows = string.Join("", data.Recent.Select(x => $"<tr><td>{E(x.Date.ToString("dd/MM/yyyy HH:mm"))}</td><td>{E(x.Customer)}</td><td>{E(x.Service)}</td><td>{E(x.Status)}</td></tr>"));
+        if (activityRows.Length == 0) activityRows = "<tr><td colspan=\"4\">No hay citas en el período seleccionado.</td></tr>";
+        var actions = new List<string> { "<a class=\"button-link\" href=\"agenda\">Mi agenda</a>" };
+        if (StaffScheduling.CanCreate(user.Role)) actions.AddRange(["<a class=\"button-link\" href=\"citas/nueva\">+ Agendar cita</a>", "<a class=\"button-link\" href=\"ventas/nueva\">Punto de venta</a>", "<a class=\"button-link\" href=\"caja\">Caja</a>"]);
+        return Layout("Dashboard", $"""
+            <div class="workspace"><aside class="workspace-side"><nav aria-label="Navegación del personal">{sidebar}</nav></aside>
+            <main class="workspace-content"><div class="workspace-top"><strong>FadeFlow</strong><span class="muted">{E(user.Name)} · {E(user.Role)}</span><span class="spacer"></span>
+            <form method="post" action="salir"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}"><button type="submit">Cerrar sesión</button></form>
+            </div><div class="workspace-top"><form method="get" action=""><label>Desde <input type="date" name="desde" value="{from:yyyy-MM-dd}" required></label><label>Hasta <input type="date" name="hasta" value="{to:yyyy-MM-dd}" required></label><button>Actualizar</button></form></div>
+            <div class="workspace-title"><h1>Dashboard</h1><p class="role-caption">{E(scope)} · período {from:dd/MM/yyyy} – {to:dd/MM/yyyy}</p></div>
+            <section class="kpis" aria-label="Indicadores del período">{kpis}</section><div class="dashboard-actions">{string.Join("", actions)}</div>
+            {(alerts.Length == 0 ? "" : $"<div class=\"alerts\" role=\"status\">{alerts}</div>")}
+            <div class="dashboard-charts">{Chart("Servicios reservados", data.Services, "Reservas por servicio")}{Chart("Citas por día", data.Days, "Conteo diario")}</div>
+            <section class="panel"><h2>Actividad reciente</h2><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Servicio</th><th>Estado</th></tr></thead><tbody>{activityRows}</tbody></table></div></section>
+            </main></div>
             """, basePath);
     }
     public static string SaleForm(SaleData data,string token,string? basePath=null,string? error=null,bool sold=false)

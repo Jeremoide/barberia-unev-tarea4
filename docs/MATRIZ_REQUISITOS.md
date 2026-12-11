@@ -1,6 +1,6 @@
 # Matriz de la versión 3.0
 
-Fuente: Plan de mejora integral de Programación II UNEV. Se adaptan procesos a una barbería, con datos ficticios persistidos para la demostración. Las evidencias y el informe académico se conservan fuera de la carpeta del proyecto.
+Fuente: Plan de mejora integral de Programación II UNEV. Se adaptan procesos a una barbería; los datos sintéticos se limitan a entornos aislados de prueba. Las evidencias y el informe académico se conservan fuera de la carpeta del proyecto.
 
 ## Frontend obligatorio
 
@@ -27,7 +27,7 @@ Las columnas de datos admitidas ordenan el conjunto completo antes de paginar; l
 |---|---|
 | POO y capas | Controladores, modelos, servicios, DAO Store y Database; consultas coordinadas por servicios y ejecución parametrizada en DAO |
 | Autenticación/cierre/roles | Administrador, recepcionista y barbero; permisos revalidados en servicios, cuenta activa y sesión expirada |
-| Hash y credenciales | BCrypt y secretos TOTP cifrados; propiedades privadas, demo con claves aleatorias para la base |
+| Hash y credenciales | BCrypt y secretos TOTP cifrados; propiedades privadas y claves aleatorias en las bases aisladas de prueba |
 | JDBC parametrizado | PreparedStatement en Store; parámetros del usuario separados del SQL |
 | Reglas de negocio | Horarios/cruces de citas, pago único, stock/vencimiento, importes, descuento, caja, canjes y recurrencias |
 | PK/FK/restricciones/índices | Esquema inicial y migración 3.0, índices por fecha, lote y claves relacionadas |
@@ -35,7 +35,7 @@ Las columnas de datos admitidas ordenan el conjunto completo antes de paginar; l
 | Auditoría | Actor, operación, referencia y fecha; accesos y operaciones de negocio |
 | Anulación y eliminación lógica | Clientes/servicios/productos desactivados; venta anulada permanece con detalles y motivo |
 | Excepciones | Mensajes de negocio claros; SQL sin datos privados en pantalla; logs locales privados |
-| Respaldos y restauración | Scripts de respaldo y restauración de demo; restauración real en contenedor separado y comparación de conteos |
+| Respaldos y restauración | Scripts de respaldo y restauración; restauración verificada en contenedor separado y comparación de conteos |
 | Consultas eficientes/paginación | LIMIT/OFFSET, índices y filtros SQL; carga asíncrona para no bloquear JavaFX |
 | Reportes persistentes | Consultas reales a la base seleccionada, sin estadísticas inventadas en la interfaz |
 | JUnit y funcionales | Reglas, integración, permisos, escenarios negativos, reversión y UI real |
@@ -60,4 +60,4 @@ Las columnas de datos admitidas ordenan el conjunto completo antes de paginar; l
 
 ## Límites de verificación
 
-La impresión requiere una impresora; se verifica vista previa y exportación PDF, no salida física. Las cuentas y productos de demo son ficticios. La validación en otra computadora y la explicación oral son actividades del estudiante. La incidencia TLS del hosting anterior permanece separada y no se elude.
+La impresión requiere una impresora; se verifica vista previa y exportación PDF, no salida física. Las cuentas y productos sintéticos pertenecen únicamente al entorno aislado de pruebas. La validación en otra computadora y la explicación oral son actividades del estudiante. La incidencia TLS del hosting anterior permanece separada y no se elude.
