@@ -26,4 +26,25 @@ public class SecurityTests
         Assert.Equal(seesAll, StaffRoles.CanSeeAllAppointments(role));
         Assert.Equal(role != "DESCONOCIDO", StaffRoles.IsKnown(role));
     }
+
+    [Theory]
+    [InlineData(StaffRoles.Administrador, true)]
+    [InlineData(StaffRoles.Encargado, true)]
+    [InlineData(StaffRoles.Recepcionista, true)]
+    [InlineData(StaffRoles.Barbero, false)]
+    public void ClientManagementFollowsRole(string role, bool canManage)
+    {
+        Assert.Equal(canManage, StaffClients.CanManage(role));
+    }
+
+    [Fact]
+    public void FormsUseApplicationBaseAndEscapeClientData()
+    {
+        var html = StaffPages.ClientForm(0,
+            new ClientInput("<script>alert(1)</script>", "809 555 1234", ""),
+            "public-test-token", basePath: "/personal");
+        Assert.Contains("<base href=\"/personal/\">", html);
+        Assert.Contains("action=\"clientes/nuevo\"", html);
+        Assert.DoesNotContain("<script>", html);
+    }
 }

@@ -16,28 +16,29 @@ public static class StaffPages
         button:hover{background:#3c84f3}.auth button{width:100%;margin-top:1.4rem}.notice{padding:.8rem 1rem;border:1px solid #e9af51;color:#ffd38a;border-radius:9px;margin-bottom:1rem}
         .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:1rem}.card{padding:1.2rem;background:#10213b;border:1px solid #385272;border-radius:12px}.card p{color:#b9c8da;margin-bottom:0}
         .table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:580px}th,td{text-align:left;padding:.8rem;border-bottom:1px solid #385272}th{color:#b9c8da}nav{margin-bottom:1.2rem}
+        .actions{display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;margin:1.2rem 0}.actions input{max-width:360px}.button-link{display:inline-block;padding:.8rem 1rem;border-radius:9px;background:#2970e2;color:white;text-decoration:none;font-weight:700}.button-link:hover{background:#3c84f3}
         .exit{float:right}.exit button{background:#344f72;padding:.6rem .9rem}@media(max-width:600px){header{flex-direction:column}main{margin:1.5rem auto}.panel{padding:1.3rem}}
         """;
-    private static string Layout(string title, string body) => $"""
+    private static string Layout(string title, string body, string? basePath = null) => $"""
         <!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
-        <title>{E(title)} · FadeFlow</title><style>{Css}</style></head><body><header><strong>FadeFlow</strong><span>Acceso del personal</span></header><main>{body}</main></body></html>
+        <base href="{E((basePath ?? "").TrimEnd('/') + "/")}"><title>{E(title)} · FadeFlow</title><style>{Css}</style></head><body><header><strong>FadeFlow</strong><span>Acceso del personal</span></header><main>{body}</main></body></html>
         """;
     private static string Error(string? message) => message is null ? "" : $"<p class=\"notice\" role=\"alert\">{E(message)}</p>";
 
-    public static string Login(string token, string? message = null) => Layout("Iniciar sesión", $"""
+    public static string Login(string token, string? message = null, string? basePath = null) => Layout("Iniciar sesión", $"""
         <section class="panel auth"><h1>Iniciar sesión</h1><p class="muted">Utiliza tu cuenta de FadeFlow.</p>{Error(message)}
-        <form method="post" action="/entrar"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}">
+        <form method="post" action="entrar"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}">
         <label for="usuario">Usuario</label><input id="usuario" name="usuario" autocomplete="username" maxlength="30" required>
         <label for="password">Contraseña</label><input id="password" type="password" name="password" autocomplete="current-password" required>
         <button type="submit">Continuar</button></form></section>
-        """);
-    public static string Verify(string token, string? message = null) => Layout("Verificar acceso", $"""
+        """, basePath);
+    public static string Verify(string token, string? message = null, string? basePath = null) => Layout("Verificar acceso", $"""
         <section class="panel auth"><h1>Verificar acceso</h1><p class="muted">Escribe el código de seis dígitos de tu aplicación de autenticación.</p>{Error(message)}
-        <form method="post" action="/verificar"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}">
+        <form method="post" action="verificar"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}">
         <label for="codigo">Código</label><input id="codigo" name="codigo" inputmode="numeric" pattern="[0-9][0-9][0-9][0-9][0-9][0-9]" maxlength="6" autocomplete="one-time-code" required>
-        <button type="submit">Entrar</button></form><p><a href="/entrar">Volver al inicio</a></p></section>
-        """);
-    public static string Home(string name, string role, string token)
+        <button type="submit">Entrar</button></form><p><a href="entrar">Volver al inicio</a></p></section>
+        """, basePath);
+    public static string Home(string name, string role, string token, string? basePath = null)
     {
         string scope = role switch
         {
@@ -48,24 +49,53 @@ public static class StaffPages
             _ => "Acceso restringido"
         };
         return Layout("Panel del personal", $"""
-            <section class="panel"><form class="exit" method="post" action="/salir"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}"><button type="submit">Salir</button></form>
+            <section class="panel"><form class="exit" method="post" action="salir"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}"><button type="submit">Salir</button></form>
             <h1>Bienvenido, {E(name)}</h1><p class="muted">Rol: {E(role)}</p><div class="grid">
             <div class="card"><h2>Sesión protegida</h2><p>Acceso validado con contraseña y segundo factor.</p></div>
-            <div class="card"><h2>Tu ámbito</h2><p>{E(scope)}</p></div></div><p><a href="/agenda">Ver agenda de los próximos siete días</a></p></section>
-            """);
+            <div class="card"><h2>Tu ámbito</h2><p>{E(scope)}</p></div></div><p><a href="agenda">Ver agenda de los próximos siete días</a></p>
+            {(StaffClients.CanManage(role) ? "<p><a href=\"clientes\">Gestionar clientes</a></p>" : "")}</section>
+            """, basePath);
     }
-    public static string Agenda(StaffIdentity user, IReadOnlyList<StaffAppointment> appointments, string token)
+    public static string Agenda(StaffIdentity user, IReadOnlyList<StaffAppointment> appointments, string token, string? basePath = null)
     {
         var rows = string.Join("", appointments.Select(a => $"<tr><td>{E(a.Date.ToString("dd/MM/yyyy HH:mm"))}</td>"
             + $"<td>{E(a.Customer)}</td><td>{E(a.Barber)}</td><td>{E(a.Service)}</td><td>{E(a.Status)}</td></tr>"));
         if (rows.Length == 0) rows = "<tr><td colspan=\"5\">No hay citas en los próximos siete días.</td></tr>";
         var title = user.Role == StaffRoles.Barbero ? "Mi agenda" : "Agenda del personal";
         return Layout(title, $"""
-            <nav><a href="/">← Panel</a></nav><section class="panel"><form class="exit" method="post" action="/salir"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}"><button type="submit">Salir</button></form>
+            <nav><a href="">← Panel</a></nav><section class="panel"><form class="exit" method="post" action="salir"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}"><button type="submit">Salir</button></form>
             <h1>{E(title)}</h1><p class="muted">Citas de los próximos siete días. Se muestran hasta 100 por fecha.</p>
             <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Barbero</th><th>Servicio</th><th>Estado</th></tr></thead><tbody>{rows}</tbody></table></div></section>
-            """);
+            """, basePath);
     }
-    public static string Unavailable() => Layout("Servicio no disponible",
-        "<section class=\"panel auth\"><h1>Servicio no disponible</h1><p>Intenta de nuevo más tarde.</p></section>");
+    public static string Clients(IReadOnlyList<StaffClient> clients, string search, bool saved, string? basePath = null)
+    {
+        var rows = string.Join("", clients.Select(c => $"<tr><td>{E(c.Name)}</td><td>{E(c.Phone)}</td>"
+            + $"<td>{E(c.Email)}</td><td><a href=\"clientes/{c.Id}/editar\">Editar</a></td></tr>"));
+        if (rows.Length == 0) rows = "<tr><td colspan=\"4\">No se encontraron clientes activos.</td></tr>";
+        return Layout("Clientes", $"""
+            <nav><a href="">← Panel</a></nav><section class="panel"><h1>Clientes</h1>
+            {(saved ? "<p class=\"notice\" role=\"status\">Cliente guardado.</p>" : "")}
+            <form class="actions" method="get" action="clientes"><label for="buscar">Buscar</label><input id="buscar" name="buscar" value="{E(search)}" maxlength="80"><button type="submit">Buscar</button><a class="button-link" href="clientes/nuevo">Añadir cliente</a></form>
+            <div class="table-wrap"><table><thead><tr><th>Nombre</th><th>Teléfono</th><th>Correo</th><th>Acción</th></tr></thead><tbody>{rows}</tbody></table></div>
+            <p class="muted">Se muestran hasta 100 clientes activos. Usa la búsqueda para encontrar otros.</p></section>
+            """, basePath);
+    }
+    public static string ClientForm(long id, ClientInput input, string token, string? error = null, string? basePath = null)
+    {
+        var title = id == 0 ? "Añadir cliente" : "Editar cliente";
+        var action = id == 0 ? "clientes/nuevo" : $"clientes/{id}/editar";
+        return Layout(title, $"""
+            <nav><a href="clientes">← Clientes</a></nav><section class="panel auth"><h1>{E(title)}</h1>{Error(error)}
+            <form method="post" action="{action}"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}">
+            <label for="nombre">Nombre</label><input id="nombre" name="nombre" value="{E(input.Name)}" maxlength="150" required>
+            <label for="telefono">Teléfono</label><input id="telefono" name="telefono" type="tel" value="{E(input.Phone)}" maxlength="30" required>
+            <label for="correo">Correo (opcional)</label><input id="correo" name="correo" type="email" value="{E(input.Email)}" maxlength="254">
+            <button type="submit">Guardar cliente</button></form></section>
+            """, basePath);
+    }
+    public static string Unavailable(string? basePath = null) => Layout("Servicio no disponible",
+        "<section class=\"panel auth\"><h1>Servicio no disponible</h1><p>Intenta de nuevo más tarde.</p></section>", basePath);
+    public static string Denied(string? basePath = null) => Layout("Acceso denegado",
+        "<section class=\"panel auth\"><h1>Acceso denegado</h1><p>Tu rol no permite abrir esta sección.</p><p><a href=\"\">Volver al panel</a></p></section>", basePath);
 }

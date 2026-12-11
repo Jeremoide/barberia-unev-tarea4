@@ -14,6 +14,7 @@ internal sealed record PendingChallenge(long UserId, DateTimeOffset Expires);
 public sealed class StaffAuth
 {
     private readonly string connectionString;
+    internal string ConnectionString => connectionString;
     private readonly StaffVault vault;
     private readonly ConcurrentDictionary<string, PendingChallenge> pending = new();
     private readonly string dummyHash = BCrypt.Net.BCrypt.HashPassword("unused-staff-password", 10);

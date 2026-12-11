@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<StaffAuth>();
+builder.Services.AddSingleton<StaffClients>();
 builder.Services.AddAntiforgery(o => o.FormFieldName = "__RequestVerificationToken");
 builder.Services.AddRateLimiter(o =>
 {
@@ -60,73 +61,122 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
 builder.Services.AddAuthorization();
 var app = builder.Build();
 _ = app.Services.GetRequiredService<StaffAuth>(); // La aplicación falla cerrada si faltan secretos o TLS.
+if (app.Environment.IsDevelopment() && Environment.GetEnvironmentVariable("FADEFLOW_PATH_BASE") is { Length: > 0 } localBase)
+    app.UsePathBase(localBase);
 if (!app.Environment.IsDevelopment()) { app.UseHsts(); app.UseHttpsRedirection(); }
 app.UseExceptionHandler(handler => handler.Run(async context =>
 {
     context.Response.StatusCode = 503;
     context.Response.ContentType = "text/html; charset=utf-8";
-    await context.Response.WriteAsync(StaffPages.Unavailable());
+    await context.Response.WriteAsync(StaffPages.Unavailable(context.Request.PathBase.Value));
 }));
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapGet("/entrar", (HttpContext c, IAntiforgery anti) =>
-    Html(StaffPages.Login(anti.GetAndStoreTokens(c).RequestToken!)));
+    Html(StaffPages.Login(anti.GetAndStoreTokens(c).RequestToken!, basePath: c.Request.PathBase.Value)));
 app.MapPost("/entrar", async (HttpContext c, StaffAuth auth, IAntiforgery anti) =>
 {
     if (!await ValidForm(c, anti)) return Results.BadRequest();
     var form = await c.Request.ReadFormAsync();
     var result = await auth.BeginAsync(form["usuario"].ToString(), form["password"].ToString(), c.RequestAborted);
     if (result.Status == BeginStatus.Invalid)
-        return Html(StaffPages.Login(anti.GetAndStoreTokens(c).RequestToken!, "Credenciales inválidas o cuenta no disponible."));
+        return Html(StaffPages.Login(anti.GetAndStoreTokens(c).RequestToken!, "Credenciales inválidas o cuenta no disponible.", c.Request.PathBase.Value));
     if (result.Status == BeginStatus.EnrollmentRequired)
-        return Html(StaffPages.Login(anti.GetAndStoreTokens(c).RequestToken!, "Configure primero el segundo factor en FadeFlow de escritorio."));
+        return Html(StaffPages.Login(anti.GetAndStoreTokens(c).RequestToken!, "Configure primero el segundo factor en FadeFlow de escritorio.", c.Request.PathBase.Value));
     c.Response.Cookies.Append("FadeFlow.Pending", result.Token!, new CookieOptions
     { HttpOnly = true, Secure = !app.Environment.IsDevelopment(), SameSite = SameSiteMode.Strict,
-      MaxAge = TimeSpan.FromMinutes(5), Path = "/" });
-    return Results.Redirect("/verificar");
+      MaxAge = TimeSpan.FromMinutes(5), Path = c.Request.PathBase.HasValue ? c.Request.PathBase.Value : "/" });
+    return Results.Redirect(Url(c, "/verificar"));
 }).RequireRateLimiting("login");
 app.MapGet("/verificar", (HttpContext c, IAntiforgery anti) =>
-    Html(StaffPages.Verify(anti.GetAndStoreTokens(c).RequestToken!)));
+    Html(StaffPages.Verify(anti.GetAndStoreTokens(c).RequestToken!, basePath: c.Request.PathBase.Value)));
 app.MapPost("/verificar", async (HttpContext c, StaffAuth auth, IAntiforgery anti) =>
 {
     if (!await ValidForm(c, anti)) return Results.BadRequest();
     var form = await c.Request.ReadFormAsync();
     var user = await auth.VerifyAsync(c.Request.Cookies["FadeFlow.Pending"], form["codigo"].ToString(), c.RequestAborted);
     if (user is null)
-        return Html(StaffPages.Verify(anti.GetAndStoreTokens(c).RequestToken!, "Código inválido o verificación vencida."));
-    c.Response.Cookies.Delete("FadeFlow.Pending");
+        return Html(StaffPages.Verify(anti.GetAndStoreTokens(c).RequestToken!, "Código inválido o verificación vencida.", c.Request.PathBase.Value));
+    c.Response.Cookies.Delete("FadeFlow.Pending", new CookieOptions
+    { Path = c.Request.PathBase.HasValue ? c.Request.PathBase.Value : "/" });
     var claims = new[] { new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
         new Claim(ClaimTypes.Name, user.Name), new Claim(ClaimTypes.Role, user.Role),
         new Claim("employee", user.EmployeeId.ToString()) };
     await c.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme,
         new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme)),
         new AuthenticationProperties { IsPersistent = false, ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(30) });
-    return Results.Redirect("/");
+    return Results.Redirect(Url(c, "/"));
 }).RequireRateLimiting("login");
 app.MapGet("/", (HttpContext c, IAntiforgery anti) =>
     Html(StaffPages.Home(c.User.FindFirstValue(ClaimTypes.Name) ?? "Personal",
-        c.User.FindFirstValue(ClaimTypes.Role) ?? "", anti.GetAndStoreTokens(c).RequestToken!)))
+        c.User.FindFirstValue(ClaimTypes.Role) ?? "", anti.GetAndStoreTokens(c).RequestToken!, c.Request.PathBase.Value)))
     .RequireAuthorization();
 app.MapGet("/agenda", async (HttpContext c, StaffAuth auth, IAntiforgery anti) =>
 {
     var id = long.Parse(c.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
     var user = await auth.CurrentAsync(id, c.RequestAborted);
-    if (user is null) return Results.Forbid();
+    if (user is null) return Forbidden(c);
     var appointments = await auth.AppointmentsAsync(user, c.RequestAborted);
-    return Html(StaffPages.Agenda(user, appointments, anti.GetAndStoreTokens(c).RequestToken!));
+    return Html(StaffPages.Agenda(user, appointments, anti.GetAndStoreTokens(c).RequestToken!, c.Request.PathBase.Value));
 }).RequireAuthorization();
+app.MapGet("/clientes", async (HttpContext c, StaffAuth auth, StaffClients clients) =>
+{
+    var user = await CurrentStaff(c, auth);
+    if (user is null || !StaffClients.CanManage(user.Role)) return Forbidden(c);
+    var search = c.Request.Query["buscar"].ToString();
+    var rows = await clients.SearchAsync(user, search, c.RequestAborted);
+    return Html(StaffPages.Clients(rows, search, c.Request.Query.ContainsKey("guardado"), c.Request.PathBase.Value));
+}).RequireAuthorization();
+app.MapGet("/clientes/nuevo", async (HttpContext c, StaffAuth auth, IAntiforgery anti) =>
+{
+    var user = await CurrentStaff(c, auth);
+    if (user is null || !StaffClients.CanManage(user.Role)) return Forbidden(c);
+    return Html(StaffPages.ClientForm(0, new("", "", ""), anti.GetAndStoreTokens(c).RequestToken!, basePath: c.Request.PathBase.Value));
+}).RequireAuthorization();
+app.MapPost("/clientes/nuevo", async (HttpContext c, StaffAuth auth, StaffClients clients, IAntiforgery anti) =>
+    await SaveClient(c, auth, clients, anti, 0)).RequireAuthorization();
+app.MapGet("/clientes/{id:long}/editar", async (long id, HttpContext c, StaffAuth auth, StaffClients clients, IAntiforgery anti) =>
+{
+    var user = await CurrentStaff(c, auth);
+    if (user is null || !StaffClients.CanManage(user.Role)) return Forbidden(c);
+    var client = await clients.FindAsync(user, id, c.RequestAborted);
+    return client is null ? Results.NotFound() : Html(StaffPages.ClientForm(id,
+        new(client.Name, client.Phone, client.Email), anti.GetAndStoreTokens(c).RequestToken!, basePath: c.Request.PathBase.Value));
+}).RequireAuthorization();
+app.MapPost("/clientes/{id:long}/editar", async (long id, HttpContext c, StaffAuth auth, StaffClients clients, IAntiforgery anti) =>
+    await SaveClient(c, auth, clients, anti, id)).RequireAuthorization();
 app.MapPost("/salir", async (HttpContext c, IAntiforgery anti) =>
 {
     if (!await ValidForm(c, anti)) return Results.BadRequest();
     await c.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-    return Results.Redirect("/entrar");
+    return Results.Redirect(Url(c, "/entrar"));
 }).RequireAuthorization();
-app.MapGet("/denegado", () => Results.StatusCode(403));
+app.MapGet("/denegado", (HttpContext c) => Forbidden(c));
 app.Run();
 
 static IResult Html(string value) => Results.Content(value, "text/html; charset=utf-8");
+static IResult Forbidden(HttpContext c) => Results.Content(StaffPages.Denied(c.Request.PathBase.Value), "text/html; charset=utf-8", statusCode: 403);
+static string Url(HttpContext c, string path) => c.Request.PathBase + path;
+static async Task<StaffIdentity?> CurrentStaff(HttpContext c, StaffAuth auth) =>
+    long.TryParse(c.User.FindFirstValue(ClaimTypes.NameIdentifier), out var id)
+        ? await auth.CurrentAsync(id, c.RequestAborted) : null;
+static async Task<IResult> SaveClient(HttpContext c, StaffAuth auth, StaffClients clients, IAntiforgery anti, long id)
+{
+    if (!await ValidForm(c, anti)) return Results.BadRequest();
+    var user = await CurrentStaff(c, auth);
+    if (user is null || !StaffClients.CanManage(user.Role)) return Forbidden(c);
+    var form = await c.Request.ReadFormAsync();
+    var input = new ClientInput(form["nombre"].ToString(), form["telefono"].ToString(), form["correo"].ToString());
+    try { await clients.SaveAsync(user, id, input, c.RequestAborted); }
+    catch (ArgumentException e)
+    {
+        return Results.Content(StaffPages.ClientForm(id, input,
+            anti.GetAndStoreTokens(c).RequestToken!, e.Message, c.Request.PathBase.Value), "text/html; charset=utf-8", statusCode: 400);
+    }
+    return Results.Redirect(Url(c, "/clientes?guardado=1"));
+}
 static async Task<bool> ValidForm(HttpContext c, IAntiforgery anti)
 {
     try { await anti.ValidateRequestAsync(c); return true; }

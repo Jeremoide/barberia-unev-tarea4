@@ -1,9 +1,11 @@
 # Acceso del personal en navegador
 
-Primera etapa del portal web de FadeFlow. Usa la misma base MySQL, cuentas, roles,
+Portal web en desarrollo de FadeFlow. Usa la misma base MySQL, cuentas, roles,
 contraseñas BCrypt y secretos TOTP del programa Java. Tras iniciar sesión, muestra
 la agenda de los próximos siete días: Administrador, Encargado y Recepcionista ven
 la agenda general; Barbero solo ve las citas asignadas a su registro de empleado.
+Administrador, Encargado y Recepcionista pueden buscar, añadir y editar clientes
+activos. Las operaciones de clientes dejan registro en `auditoria`.
 
 ## Requisitos de ejecución
 
@@ -27,14 +29,27 @@ se aceptan en `Development` y contra `localhost` o `127.0.0.1`.
 ## Estado y despliegue
 
 Esta etapa implementa inicio de sesión, verificación TOTP, sesiones protegidas,
-control de acceso por rol y consulta de agenda. Los formularios de gestión de
-citas, clientes, caja, inventario, reportes y usuarios aún no están en la web.
+control de acceso por rol, consulta de agenda y formularios de clientes. Los
+formularios de gestión de citas, caja, inventario, reportes y usuarios aún no
+están en la web.
 La aplicación de escritorio sigue siendo necesaria para esas operaciones y para
 inscribir el segundo factor.
 
-Para MyASP se debe usar un sitio ASP.NET Core separado del sitio estático de
-invitados. Preparar el sitio, las variables privadas, el archivo CA y un respaldo
-antes de publicar. El artefacto se genera con `dotnet publish` para el runtime
+El plan MyASP actual admite un sitio y ya lo ocupa la vista de invitados. El
+panel ofrece una aplicación ASP.NET en una carpeta del mismo sitio; la ruta
+prevista es `/personal/`. La web respeta `PathBase` de IIS y usa enlaces relativos
+para no enviar al personal a la raíz de invitados. En desarrollo se puede simular
+con `FADEFLOW_PATH_BASE=/personal`.
+
+Preparar esa carpeta como aplicación ASP.NET Core, las variables privadas, el
+archivo CA, protección de sesiones y un respaldo antes de publicar. El proyecto
+genera `web.config` con hosting `OutOfProcess`, compatible con varias aplicaciones
+en el mismo sitio. El artefacto se genera con `dotnet publish` para el runtime
 que admita el sitio; no se sube `bin/`, `obj/`, archivos de configuración privados
 ni claves. Verificar después de publicar HTTPS, inicio de sesión, TOTP, agenda
 según cada rol y cierre de sesión.
+
+En la comprobación de solo lectura del 10 de diciembre de 2026, la base remota
+tenía usuarios activos pero cero inscripciones 2FA habilitadas. Antes de poner el
+portal en uso, cada cuenta debe inscribir el segundo factor desde FadeFlow de
+escritorio. No se modificaron las cuentas remotas durante esta comprobación.
