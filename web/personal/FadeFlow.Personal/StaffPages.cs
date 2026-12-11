@@ -20,8 +20,8 @@ public static class StaffPages
         .exit{float:right}.exit button{background:#344f72;padding:.6rem .9rem}@media(max-width:600px){header{flex-direction:column}main{margin:1.5rem auto}.panel{padding:1.3rem}}
         """;
     private static string Layout(string title, string body, string? basePath = null) => $"""
-        <!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
-        <base href="{E((basePath ?? "").TrimEnd('/') + "/")}"><title>{E(title)} · FadeFlow</title><style>{Css}</style></head><body><header><strong>FadeFlow</strong><span>Acceso del personal</span></header><main>{body}</main></body></html>
+        <!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#14223b"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="FadeFlow">
+        <meta name="robots" content="noindex,nofollow"><base href="{E((basePath ?? "").TrimEnd('/') + "/")}"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="icons/fadeflow-192.png"><link rel="apple-touch-icon" href="icons/fadeflow-192.png"><title>{E(title)} · FadeFlow</title><style>{Css}</style></head><body><header><strong>FadeFlow</strong><span>Acceso del personal</span></header><main>{body}</main><script>if('serviceWorker' in navigator)navigator.serviceWorker.register(new URL('service-worker.js',document.baseURI),{scope:new URL('.',document.baseURI).pathname}).catch(()=>{});</script></body></html>
         """;
     private static string Error(string? message) => message is null ? "" : $"<p class=\"notice\" role=\"alert\">{E(message)}</p>";
 
@@ -30,7 +30,7 @@ public static class StaffPages
         <form method="post" action="entrar"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}">
         <label for="usuario">Usuario</label><input id="usuario" name="usuario" autocomplete="username" maxlength="30" required>
         <label for="password">Contraseña</label><input id="password" type="password" name="password" autocomplete="current-password" required>
-        <button type="submit">Continuar</button></form></section>
+        <button type="submit">Continuar</button></form><p><a href="instalar.html">Instalar FadeFlow en Android</a></p></section>
         """, basePath);
     public static string Verify(string token, string? message = null, string? basePath = null) => Layout("Verificar acceso", $"""
         <section class="panel auth"><h1>Verificar acceso</h1><p class="muted">Escribe el código de seis dígitos de tu aplicación de autenticación.</p>{Error(message)}

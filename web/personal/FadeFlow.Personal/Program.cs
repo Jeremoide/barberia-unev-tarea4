@@ -71,6 +71,22 @@ _ = app.Services.GetRequiredService<StaffAuth>(); // La aplicación falla cerrad
 if (app.Environment.IsDevelopment() && Environment.GetEnvironmentVariable("FADEFLOW_PATH_BASE") is { Length: > 0 } localBase)
     app.UsePathBase(localBase);
 if (!app.Environment.IsDevelopment()) { app.UseHsts(); app.UseHttpsRedirection(); }
+app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = context =>
+{
+    var name = context.File.Name;
+    context.Context.Response.Headers.CacheControl = name.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+        ? "public,max-age=31536000,immutable" : "no-cache";
+} });
+app.Use(async (context, next) =>
+{
+    context.Response.OnStarting(() =>
+    {
+        if (!context.Response.Headers.ContainsKey("Cache-Control"))
+            context.Response.Headers.CacheControl = "no-store";
+        return Task.CompletedTask;
+    });
+    await next();
+});
 app.UseExceptionHandler(handler => handler.Run(async context =>
 {
     context.Response.StatusCode = 503;

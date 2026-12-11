@@ -47,6 +47,19 @@ un pago.
 La aplicación de escritorio sigue siendo necesaria para esas operaciones y para
 inscribir el segundo factor de cuentas nuevas.
 
+## Instalación en Android
+
+El portal es una PWA instalable desde HTTPS, no un APK ni una app de Play Store.
+Tras publicar `/personal/`, el enlace de instalación será
+`https://<sitio>/personal/instalar.html`; también aparece en la pantalla de inicio
+de sesión. Chrome Android puede instalarla desde el botón si ofrece el evento de
+instalación, o desde el menú ⋮ → Instalar aplicación / Añadir a pantalla principal.
+El acceso inicia en `/personal/entrar` y requiere conexión, contraseña y TOTP.
+El service worker solo guarda la pantalla genérica sin conexión, el manifiesto y
+los iconos. Las páginas de sesión y operación usan `Cache-Control: no-store` y no
+se guardan datos de clientes ni transacciones para uso offline. El icono Android
+es propio de FadeFlow.
+
 El plan MyASP actual admite un sitio y ya lo ocupa la vista de invitados. El
 panel ofrece una aplicación ASP.NET en una carpeta del mismo sitio; la ruta
 prevista es `/personal/`. La web respeta `PathBase` de IIS y usa enlaces relativos
