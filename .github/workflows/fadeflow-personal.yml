@@ -1,0 +1,49 @@
+[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
+name: FadeFlow Personal Web
+
+on:
+  push:
+    paths:
+      - 'web/personal/**'
+      - '.github/workflows/fadeflow-personal.yml'
+  pull_request:
+    paths:
+      - 'web/personal/**'
+      - '.github/workflows/fadeflow-personal.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fadeflow-personal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-publish:
+    name: Probar y empaquetar portal
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Instalar .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Probar portal
+        run: dotnet test web/personal/FadeFlow.Personal.Tests/FadeFlow.Personal.Tests.csproj --configuration Release --verbosity minimal
+
+      - name: Publicar artefacto para MyASP
+        run: dotnet publish web/personal/FadeFlow.Personal/FadeFlow.Personal.csproj --configuration Release --runtime win-x64 --self-contained false --output "$RUNNER_TEMP/fadeflow-personal"
+
+      - name: Archivar publicación
+        run: cd "$RUNNER_TEMP/fadeflow-personal" && zip -qr -X "$RUNNER_TEMP/fadeflow-personal-win-x64.zip" .
+
+      - name: Guardar artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: fadeflow-personal-win-x64
+          path: ${{ runner.temp }}/fadeflow-personal-win-x64.zip
+          if-no-files-found: error

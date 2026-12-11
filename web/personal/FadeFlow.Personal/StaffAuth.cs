@@ -1,8 +1,26 @@
+[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Security.Cryptography;
 using MySqlConnector;
 
 namespace FadeFlow.Personal;
+
+public static class StaffConnectionString
+{
+    // La configuración JDBC local puede incluir opciones que Connector/NET no reconoce.
+    // Se quitan solo las opciones propias de Connector/J; TLS, host, credenciales y timeout
+    // de conexión permanecen intactos. MySqlConnector cancela consultas de forma asíncrona.
+    public static string NormalizeForMySqlConnector(string value)
+    {
+        var options = new DbConnectionStringBuilder { ConnectionString = value };
+        options.Remove("socketTimeout");
+        options.Remove("socket timeout");
+        options.Remove("connectionTimeZone");
+        options.Remove("connection time zone");
+        return options.ConnectionString;
+    }
+}
 
 public sealed record StaffIdentity(long Id, string Name, string Username, string Role, long EmployeeId);
 public sealed record StaffAppointment(long Id, DateTime Date, string Customer, string Barber,
@@ -22,8 +40,9 @@ public sealed class StaffAuth
 
     public StaffAuth(IHostEnvironment environment)
     {
-        connectionString = Environment.GetEnvironmentVariable("FADEFLOW_DB_CONNECTION")
-            ?? throw new InvalidOperationException("Falta FADEFLOW_DB_CONNECTION.");
+        connectionString = StaffConnectionString.NormalizeForMySqlConnector(
+            Environment.GetEnvironmentVariable("FADEFLOW_DB_CONNECTION")
+                ?? throw new InvalidOperationException("Falta FADEFLOW_DB_CONNECTION."));
         var builder = new MySqlConnectionStringBuilder(connectionString);
         if (builder.SslMode == MySqlSslMode.VerifyCA)
         {

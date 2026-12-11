@@ -1,3 +1,4 @@
+[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 using System.Globalization;
 using System.Text.Encodings.Web;
 
@@ -8,17 +9,19 @@ public static class StaffPages
     private static string E(string value) => HtmlEncoder.Default.Encode(value);
     private const string Css = """
         :root{font-family:Inter,'Segoe UI',sans-serif;color:#eef3fa;background:#0f172a}*{box-sizing:border-box}
-        body{margin:0;min-height:100vh}a{color:#a9c8ff}header{display:flex;justify-content:space-between;gap:1rem;padding:1rem 1.5rem;background:#14223b;border-bottom:1px solid #334b6a}
-        header strong{font-size:1.2rem}header span,.muted{color:#b9c8da}main{width:min(100% - 2rem,960px);margin:3rem auto}
+        body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% -25%,#203b62 0,transparent 58%),#0f172a}a{color:#a9c8ff}header{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:1rem 1.5rem;background:#14223b;border-bottom:1px solid #334b6a}
+        header strong{font-size:1.2rem;letter-spacing:.02em}header span,.muted{color:#b9c8da}main{width:min(100% - 2rem,1120px);margin:2rem auto}
         .panel{background:#192b49;border:1px solid #385272;border-radius:16px;padding:2rem;box-shadow:0 15px 40px #0003}.auth{max-width:430px;margin:0 auto}
         h1{font-size:1.8rem;margin:.2rem 0 1.5rem}h2{font-size:1.2rem}label{display:block;margin:1rem 0 .4rem}
         input:not([type=hidden]),select{width:100%;padding:.85rem;border:1px solid #6480a2;border-radius:9px;background:#101e35;color:white;font:inherit}
         input:focus{outline:2px solid #78a9ff}button{border:0;border-radius:9px;padding:.85rem 1.1rem;background:#2970e2;color:white;font:inherit;font-weight:700;cursor:pointer}
         button:hover{background:#3c84f3}.auth button{width:100%;margin-top:1.4rem}.notice{padding:.8rem 1rem;border:1px solid #e9af51;color:#ffd38a;border-radius:9px;margin-bottom:1rem}
         .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:1rem}.card{padding:1.2rem;background:#10213b;border:1px solid #385272;border-radius:12px}.card p{color:#b9c8da;margin-bottom:0}
+        .dashboard-panel{padding:clamp(1.25rem,3vw,2.25rem)}.dashboard-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;margin-bottom:1.6rem}.dashboard-heading h1{margin:.2rem 0 .5rem}.eyebrow{margin:0;color:#8fb5f4;text-transform:uppercase;font-size:.75rem;font-weight:700;letter-spacing:.12em}.dashboard-heading .exit{float:none}.dashboard-heading .exit button{margin:0}.dashboard-summary{margin-bottom:2rem}.dashboard-summary .card{min-height:112px}.dashboard-summary h2{margin:.1rem 0 .55rem}.dashboard-section{border-top:1px solid #385272;padding-top:1.5rem}.section-heading{margin-bottom:1rem}.section-heading h2{margin:0 0 .35rem}.section-heading p{margin:0;color:#b9c8da}
+        .quick-links{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}.quick-link{display:flex;align-items:center;gap:.85rem;min-height:82px;padding:1rem;background:#10213b;border:1px solid #385272;border-radius:12px;color:#eef3fa;text-decoration:none;transition:background .18s,border-color .18s,transform .18s}.quick-link:hover{background:#182f50;border-color:#6591c9;transform:translateY(-2px)}.quick-link:focus-visible{outline:3px solid #8fb5f4;outline-offset:2px}.quick-link-icon{display:grid;place-items:center;flex:0 0 40px;height:40px;border-radius:10px;background:#203c64;color:#a9c8ff;font-weight:800}.quick-link-copy{min-width:0}.quick-link-copy strong{display:block}.quick-link-copy small{display:block;margin-top:.25rem;color:#b9c8da}.quick-link-arrow{margin-left:auto;color:#a9c8ff;font-size:1.25rem}
         .table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:580px}th,td{text-align:left;padding:.8rem;border-bottom:1px solid #385272}th{color:#b9c8da}nav{margin-bottom:1.2rem}
         .actions{display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;margin:1.2rem 0}.actions input{max-width:360px}.button-link{display:inline-block;padding:.8rem 1rem;border-radius:9px;background:#2970e2;color:white;text-decoration:none;font-weight:700}.button-link:hover{background:#3c84f3}.inline-form{display:inline}.inline-form button{padding:.5rem .7rem;white-space:nowrap}
-        .exit{float:right}.exit button{background:#344f72;padding:.6rem .9rem}@media(max-width:600px){header{flex-direction:column}main{margin:1.5rem auto}.panel{padding:1.3rem}}
+        .exit{float:right}.exit button{background:#344f72;padding:.6rem .9rem}@media(max-width:600px){header{flex-direction:row;align-items:center}header span{font-size:.9rem}main{margin:1.25rem auto}.panel{padding:1.3rem}.dashboard-heading{align-items:center}.dashboard-heading h1{font-size:1.5rem}.quick-links{grid-template-columns:1fr}}
         """;
     private static string Layout(string title, string body, string? basePath = null) => $"""
         <!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#14223b"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="FadeFlow">
@@ -49,15 +52,33 @@ public static class StaffPages
             StaffRoles.Barbero => "Agenda y comisiones propias",
             _ => "Acceso restringido"
         };
+        var links = new List<(string Title, string Description, string Href, string Icon)>
+        {
+            ("Mi agenda", "Citas de los próximos siete días", "agenda", "AG")
+        };
+        if (StaffClients.CanManage(role))
+            links.Add(("Clientes", "Buscar, añadir y actualizar clientes", "clientes", "CL"));
+        links.Add(("Reportes", "Consultar la actividad disponible para tu rol", "reportes", "RP"));
+        if (StaffUsers.CanManage(role))
+            links.Add(("Usuarios", "Administrar cuentas y permisos", "usuarios", "US"));
+        if (StaffScheduling.CanCreate(role))
+        {
+            links.Add(("Mi caja", "Abrir, revisar y cerrar tu caja", "caja", "CJ"));
+            links.Add(("Venta de productos", "Registrar una venta en caja", "ventas/nueva", "VP"));
+            links.Add(("Venta de combos", "Cobrar un combo de servicios y productos", "combos", "VC"));
+        }
+        var quickLinks = string.Join("", links.Select(link => $"""
+            <a class="quick-link" href="{E(link.Href)}"><span class="quick-link-icon" aria-hidden="true">{E(link.Icon)}</span>
+            <span class="quick-link-copy"><strong>{E(link.Title)}</strong><small>{E(link.Description)}</small></span><span class="quick-link-arrow" aria-hidden="true">›</span></a>
+            """));
         return Layout("Panel del personal", $"""
-            <section class="panel"><form class="exit" method="post" action="salir"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}"><button type="submit">Salir</button></form>
-            <h1>Bienvenido, {E(name)}</h1><p class="muted">Rol: {E(role)}</p><div class="grid">
-            <div class="card"><h2>Sesión protegida</h2><p>Acceso validado con contraseña y segundo factor.</p></div>
-            <div class="card"><h2>Tu ámbito</h2><p>{E(scope)}</p></div></div><p><a href="agenda">Ver agenda de los próximos siete días</a></p>
-            {(StaffClients.CanManage(role) ? "<p><a href=\"clientes\">Gestionar clientes</a></p>" : "")}
-            <p><a href="reportes">Consultar reportes</a></p>
-            {(StaffUsers.CanManage(role) ? "<p><a href=\"usuarios\">Gestionar usuarios</a></p>" : "")}
-            {(StaffScheduling.CanCreate(role) ? "<p><a href=\"caja\">Gestionar mi caja</a></p><p><a href=\"ventas/nueva\">Registrar venta de productos</a></p><p><a href=\"combos\">Registrar venta de combo</a></p>" : "")}</section>
+            <section class="panel dashboard-panel">
+            <div class="dashboard-heading"><div><p class="eyebrow">FadeFlow · Área de trabajo</p><h1>Bienvenido, {E(name)}</h1><p class="muted">{E(role)} · {E(scope)}</p></div>
+            <form class="exit" method="post" action="salir"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}"><button type="submit">Salir</button></form></div>
+            <div class="grid dashboard-summary"><div class="card"><h2>Sesión protegida</h2><p>Tu acceso se validó con contraseña y segundo factor.</p></div>
+            <div class="card"><h2>Permisos de tu rol</h2><p>{E(scope)}</p></div></div>
+            <section class="dashboard-section" aria-labelledby="quick-links-title"><div class="section-heading"><h2 id="quick-links-title">Accesos directos</h2><p>Elige una sección para continuar.</p></div>
+            <div class="grid quick-links">{quickLinks}</div></section></section>
             """, basePath);
     }
     public static string SaleForm(SaleData data,string token,string? basePath=null,string? error=null,bool sold=false)

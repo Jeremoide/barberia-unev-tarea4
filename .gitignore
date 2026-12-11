@@ -1,3 +1,4 @@
+[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 target/
 config.properties
 config/database.properties
@@ -30,3 +31,4 @@ Barberia_Detalle_de_Accesos.pdf
 web/personal/**/bin/
 web/personal/**/obj/
 web/personal/**/appsettings.*.json
+/artifacts/

@@ -1,6 +1,7 @@
+[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 # Acceso del personal en navegador
 
-Portal web en desarrollo de FadeFlow. Usa la misma base MySQL, cuentas, roles,
+Portal web de FadeFlow. Usa la misma base MySQL, cuentas, roles,
 contraseñas BCrypt y secretos TOTP del programa Java. Tras iniciar sesión, muestra
 la agenda de los próximos siete días: Administrador, Encargado y Recepcionista ven
 la agenda general; Barbero solo ve las citas asignadas a su registro de empleado.
@@ -27,32 +28,68 @@ cambios de clientes, citas y atención dejan registro en `auditoria`.
   Debe configurarse en el servidor fuera de la carpeta pública.
 - El archivo de claves de sesión (`FADEFLOW_DATA_PROTECTION_PATH`) debe estar
   fuera de `wwwroot`, ser accesible solo al proceso y conservarse entre reinicios.
+  MyASP confirmó que el pool `chamo07-001` tiene acceso a una carpeta bajo `www`
+  que esté fuera de la raíz del sitio y no se sirva directamente por HTTP. Ya se
+  creó `/fadeflow-private/data-protection-keys` y se cargó la CA del servidor en
+  `/fadeflow-private/ca.pem`; la ruta local del administrador de archivos `/`
+  corresponde a la carpeta superior de `site1`.
+- MyASP configura variables de entorno a nivel del pool. Todos los sitios del
+  mismo pool pueden leerlas. Ya se configuraron `FADEFLOW_DATA_PROTECTION_PATH`
+  y `FADEFLOW_ALLOW_VERIFY_CA=true` en `chamo07-001`. También se guardaron
+  `FADEFLOW_DB_CONNECTION` y `FADEFLOW_VAULT_KEY`; MyASP muestra sus valores
+  ocultos. Las variables del pool son compartidas por los sitios asignados a él.
 
 La conexión remota exige `SslMode=VerifyFull`. Si el proveedor solo presenta el
 certificado compartido sin nombre de host, se permite `SslMode=VerifyCA` únicamente
 con `SslCa` apuntando al archivo CA privado y `FADEFLOW_ALLOW_VERIFY_CA=true`.
 La CA debe haberse verificado con el proveedor. Los modos sin validación TLS solo
 se aceptan en `Development` y contra `localhost` o `127.0.0.1`.
+El portal elimina de `FADEFLOW_DB_CONNECTION` las opciones JDBC `socketTimeout` y
+`connectionTimeZone`, que MySqlConnector no admite; los demás parámetros, incluida
+la validación TLS y el timeout de conexión, se conservan.
 
 ## Estado y despliegue
 
+El portal está publicado bajo `/personal/` en el URL temporal de MyASP:
+`https://chamo07-001-site1.jtempurl.com/personal/`. El 11 de diciembre de 2026
+se confirmó el acceso de Administrador con contraseña y segundo factor. La
+interfaz de inicio se actualizó para presentar accesos directos por tarjetas y
+se volvió a publicar en MyASP el 11 de diciembre de 2026. Se verificaron las
+rutas de inicio, reservas, manifiesto e icono con respuesta HTTP 200. La
+validación en vivo de los otros tres roles y de sus operaciones todavía está
+pendiente.
+
+El sitio raíz del URL temporal continúa mostrando la página predeterminada de
+MyASP. El recorrido ficticio está publicado separadamente en
+`https://chamo07-001-site1.jtempurl.com/invitado/`; su archivo remoto se comparó
+con el archivo fuente y coincide. La carpeta `/personal/` y la carpeta `/invitado/`
+son aplicaciones/rutas distintas dentro de `site1`.
+
 ### Reservas públicas de clientes
 
-El formulario público del portal estará en `/personal/reservar` al alojarlo bajo
-`/personal/`. Permite elegir servicio, barbero activo y una fecha dentro de los
+El formulario público está disponible en
+`https://chamo07-001-site1.jtempurl.com/personal/reservar`. Permite elegir
+servicio, barbero activo y una fecha dentro de los
 próximos siete días. El servidor valida la jornada, el precio/duración vigentes,
 los cruces de agenda y del cliente, además de validar los datos antes de guardar.
 La cita aparece como pendiente en la agenda de Recepción y del barbero asignado,
 marcada como «Solicitud web». El formulario aplica protección antifalsificación,
 un campo señuelo y límite de envíos por dirección IP.
 
-Antes de publicar esta función, aplicar `database/10_reservas_publicas.sql` en
-una copia aislada y verificarla con datos sintéticos. La tabla registra el origen
-de cada cita web y permite que reintentar el envío no duplique la cita. La
-confirmación se muestra en pantalla; no se envían correos ni SMS porque FadeFlow
-todavía no tiene un servicio de notificaciones configurado. El portal y esta
-función aún no se han publicado en MyASP; falta la confirmación de soporte sobre
-la configuración segura de la aplicación.
+El 11 de diciembre de 2026 se aplicó `database/10_reservas_publicas.sql` en MyASP
+después de probarlo en bases aisladas. El POST de punta a punta se ensayó con
+datos ficticios: repetir la misma referencia creó una sola cita. En MyASP se
+verificó por lectura que existe la tabla y que el formulario público sirve; no se
+insertó ninguna cita de prueba en la base real. La cita se registra como pendiente
+y aparece en las agendas de Recepción y del barbero asignado. La confirmación se
+muestra en pantalla; no se envían correos ni SMS porque FadeFlow todavía no tiene
+un servicio de notificaciones configurado. La validación de escritura y de
+reintentos se ejecutó en el portal local conectado a una base aislada.
+
+La carpeta privada, la CA y las variables del proceso están configuradas. Las
+variables de MyASP se definen a nivel del pool y pueden ser leídas por todos los
+sitios asignados al mismo pool; el proveedor no confirmó aislamiento exclusivo
+para `/personal`.
 
 Esta etapa implementa inicio de sesión, verificación TOTP, sesiones protegidas,
 control de acceso por rol, consulta de agenda, clientes, creación y edición de
@@ -68,8 +105,8 @@ inscribir el segundo factor de cuentas nuevas.
 ## Instalación en Android
 
 El portal es una PWA instalable desde HTTPS, no un APK ni una app de Play Store.
-Tras publicar `/personal/`, el enlace de instalación será
-`https://<sitio>/personal/instalar.html`; también aparece en la pantalla de inicio
+El enlace publicado de instalación es
+`https://chamo07-001-site1.jtempurl.com/personal/instalar.html`; también aparece en la pantalla de inicio
 de sesión. Chrome Android puede instalarla desde el botón si ofrece el evento de
 instalación, o desde el menú ⋮ → Instalar aplicación / Añadir a pantalla principal.
 El acceso inicia en `/personal/entrar` y requiere conexión, contraseña y TOTP.
@@ -78,21 +115,12 @@ los iconos. Las páginas de sesión y operación usan `Cache-Control: no-store` 
 se guardan datos de clientes ni transacciones para uso offline. El icono Android
 es propio de FadeFlow.
 
-El plan MyASP actual admite un sitio y ya lo ocupa la vista de invitados. El
-panel ofrece una aplicación ASP.NET en una carpeta del mismo sitio; la ruta
-prevista es `/personal/`. La web respeta `PathBase` de IIS y usa enlaces relativos
-para no enviar al personal a la raíz de invitados. En desarrollo se puede simular
-con `FADEFLOW_PATH_BASE=/personal`.
+La ruta PWA, el manifiesto y el icono responden correctamente desde MyASP. Falta
+confirmar la instalación y el acceso en un dispositivo Android real; no se pudo
+simular esa instalación en este equipo porque no hay dispositivo ni emulador
+Android conectado.
 
-Preparar esa carpeta como aplicación ASP.NET Core, las variables privadas, el
-archivo CA, protección de sesiones y un respaldo antes de publicar. El proyecto
-genera `web.config` con hosting `OutOfProcess`, compatible con varias aplicaciones
-en el mismo sitio. El artefacto se genera con `dotnet publish` para el runtime
-que admita el sitio; no se sube `bin/`, `obj/`, archivos de configuración privados
-ni claves. Verificar después de publicar HTTPS, inicio de sesión, TOTP, agenda
-según cada rol y cierre de sesión.
-
-En la comprobación de solo lectura del 10 de diciembre de 2026, la base remota
-tenía usuarios activos pero cero inscripciones 2FA habilitadas. Antes de poner el
-portal en uso, cada cuenta debe inscribir el segundo factor desde FadeFlow de
-escritorio. No se modificaron las cuentas remotas durante esta comprobación.
+El sitio usa hosting ASP.NET Core `OutOfProcess`, que MyASP confirmó compatible
+con aplicaciones de la carpeta del sitio. Los usuarios que aún no tengan segundo
+factor deben inscribirlo desde FadeFlow de escritorio; la sesión web comprobada
+corresponde solo al Administrador.
