@@ -55,6 +55,7 @@ public static class StaffPages
             <div class="card"><h2>Tu ámbito</h2><p>{E(scope)}</p></div></div><p><a href="agenda">Ver agenda de los próximos siete días</a></p>
             {(StaffClients.CanManage(role) ? "<p><a href=\"clientes\">Gestionar clientes</a></p>" : "")}
             <p><a href="reportes">Consultar reportes</a></p>
+            {(StaffUsers.CanManage(role) ? "<p><a href=\"usuarios\">Gestionar usuarios</a></p>" : "")}
             {(StaffScheduling.CanCreate(role) ? "<p><a href=\"caja\">Gestionar mi caja</a></p><p><a href=\"ventas/nueva\">Registrar venta de productos</a></p><p><a href=\"combos\">Registrar venta de combo</a></p>" : "")}</section>
             """, basePath);
     }
@@ -78,6 +79,13 @@ public static class StaffPages
         var combos=string.Join("",data.Combos.Select(x=>$"<option value=\"{x.Id}\">{E(x.Name)} · {x.Price:C}{(x.HasServices?" · incluye servicios":"")}</option>"));
         var barbers=string.Join("",data.Barbers.Select(x=>$"<option value=\"{x.Id}\">{E(x.Name)}</option>"));
         return Layout("Venta de combo",$"<nav><a href=\"\">← Panel</a></nav><section class=\"panel auth\"><h1>Venta de combo</h1>{Error(error)}{(sold?"<p class=\"notice\">Combo vendido; caja, existencias, comisiones y puntos actualizados.</p>":"")}<form method=\"post\" action=\"combos\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"{E(token)}\"><label>Combo<select name=\"combo\" required><option value=\"\">Seleccione</option>{combos}</select></label><label>Cliente<select name=\"cliente\" required><option value=\"\">Seleccione</option>{clients}</select></label><label>Barbero (si el combo incluye servicios)<select name=\"barbero\"><option value=\"0\">No aplica</option>{barbers}</select></label><label>Método de pago<select name=\"metodo\"><option>EFECTIVO</option><option>TARJETA</option><option>TRANSFERENCIA</option></select></label><label>Efectivo recibido<input type=\"number\" name=\"recibido\" min=\"0\" step=\"0.01\" value=\"0\" required></label><button>Vender combo</button></form></section>",basePath);
+    }
+    public static string Users(UserOptions data,string token,string? basePath=null,string? error=null)
+    {
+        var roles=data.Roles.ToArray();
+        string Form(long id,string name,string username,string email,long role,bool active)=>$"<form method=\"post\" action=\"usuarios\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"{E(token)}\"><input type=\"hidden\" name=\"id\" value=\"{id}\"><label>Nombre<input name=\"nombre\" value=\"{E(name)}\" required maxlength=\"150\"></label><label>Usuario<input name=\"usuario\" value=\"{E(username)}\" required maxlength=\"30\"></label><label>Correo<input type=\"email\" name=\"correo\" value=\"{E(email)}\" required></label><label>Rol<select name=\"rol\">{string.Join("",roles.Select(r=>$"<option value=\"{r.Id}\"{(r.Id==role?" selected":"")}>{E(r.Name)}</option>"))}</select></label><label>Contraseña {(id==0?"(obligatoria)":"(déjala vacía para conservarla)")}<input type=\"password\" name=\"password\" minlength=\"10\" maxlength=\"60\" {(id==0?"required":"")}></label><label><input type=\"checkbox\" name=\"activo\" {(active?"checked":"")}> Cuenta activa</label><button>Guardar</button></form>";
+        var rows=string.Join("",data.Users.Select(u=>$"<article class=\"card\"><h2>{E(u.Name)} · {E(u.Role)}</h2><p>{E(u.Username)} · {E(u.Email)} · {(u.Active?"Activa":"Inactiva")} · {(u.TwoFactor?"2FA lista":"2FA pendiente")}</p>{Form(u.Id,u.Name,u.Username,u.Email,data.Roles.First(r=>r.Name==u.Role).Id,u.Active)}</article>"));
+        return Layout("Usuarios",$"<nav><a href=\"\">← Panel</a></nav><section class=\"panel\"><h1>Usuarios</h1>{Error(error)}<h2>Crear cuenta</h2>{Form(0,"","","",0,true)}<h2>Cuentas existentes</h2><div class=\"grid\">{rows}</div></section>",basePath);
     }
     public static string Cash(StaffIdentity user, CashStatus state, string token, string? basePath=null, string? message=null, string? error=null)
     {
