@@ -5,10 +5,11 @@ contraseñas BCrypt y secretos TOTP del programa Java. Tras iniciar sesión, mue
 la agenda de los próximos siete días: Administrador, Encargado y Recepcionista ven
 la agenda general; Barbero solo ve las citas asignadas a su registro de empleado.
 Administrador, Encargado y Recepcionista pueden buscar, añadir y editar clientes
-activos y registrar citas. Las citas validan horarios y cruces de cliente o
-barbero antes de guardar. El Barbero puede iniciar y finalizar solo las atenciones
-de su agenda; los demás roles también pueden hacerlo según la aplicación de
-escritorio. Los cambios de clientes y de atención dejan registro en `auditoria`.
+activos, registrar citas, y editar o cancelar citas pendientes que aún no hayan
+iniciado. Las citas validan horarios y cruces de cliente o barbero antes de
+guardar. El Barbero puede iniciar y finalizar solo las atenciones de su agenda;
+los demás roles también pueden hacerlo según la aplicación de escritorio. Los
+cambios de clientes, citas y atención dejan registro en `auditoria`.
 
 ## Requisitos de ejecución
 
@@ -32,10 +33,10 @@ se aceptan en `Development` y contra `localhost` o `127.0.0.1`.
 ## Estado y despliegue
 
 Esta etapa implementa inicio de sesión, verificación TOTP, sesiones protegidas,
-control de acceso por rol, consulta de agenda, clientes, creación de citas e
-inicio/finalización de atenciones. Editar o cancelar citas, cobrar, calcular
-comisiones tras el cobro, gestionar caja, inventario, reportes y usuarios aún
-requiere la aplicación de escritorio. Finalizar una atención en la web no
+control de acceso por rol, consulta de agenda, clientes, creación y edición de
+citas pendientes, cancelación antes de iniciar, e inicio/finalización de
+atenciones. Cobrar, calcular comisiones tras el cobro, gestionar caja, inventario,
+reportes y usuarios aún requiere la aplicación de escritorio. Finalizar una atención en la web no
 registra un pago.
 La aplicación de escritorio sigue siendo necesaria para esas operaciones y para
 inscribir el segundo factor.

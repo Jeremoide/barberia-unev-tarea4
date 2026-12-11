@@ -120,8 +120,11 @@ app.MapGet("/agenda", async (HttpContext c, StaffAuth auth, IAntiforgery anti) =
     var user = await auth.CurrentAsync(id, c.RequestAborted);
     if (user is null) return Forbidden(c);
     var appointments = await auth.AppointmentsAsync(user, c.RequestAborted);
+    string? notice = c.Request.Query.ContainsKey("creada") ? "Cita registrada."
+        : c.Request.Query.ContainsKey("actualizada") ? "Cita actualizada."
+        : c.Request.Query.ContainsKey("cancelada") ? "Cita cancelada." : null;
     return Html(StaffPages.Agenda(user, appointments, anti.GetAndStoreTokens(c).RequestToken!,
-        c.Request.PathBase.Value, c.Request.Query.ContainsKey("creada")));
+        c.Request.PathBase.Value, notice));
 }).RequireAuthorization();
 app.MapGet("/citas/nueva", async (HttpContext c, StaffAuth auth, StaffScheduling scheduling, IAntiforgery anti) =>
 {
@@ -144,10 +147,57 @@ app.MapPost("/citas/nueva", async (HttpContext c, StaffAuth auth, StaffSchedulin
     {
         var choices = await scheduling.ChoicesAsync(user, c.RequestAborted);
         return Results.Content(StaffPages.AppointmentForm(choices, input,
-            anti.GetAndStoreTokens(c).RequestToken!, error.Message, c.Request.PathBase.Value),
+            anti.GetAndStoreTokens(c).RequestToken!, error.Message, basePath: c.Request.PathBase.Value),
             "text/html; charset=utf-8", statusCode: 400);
     }
     return Results.Redirect(Url(c, "/agenda?creada=1"));
+}).RequireAuthorization();
+app.MapGet("/citas/{id:long}/editar", async (long id, HttpContext c, StaffAuth auth,
+    StaffScheduling scheduling, IAntiforgery anti) =>
+{
+    var user = await CurrentStaff(c, auth);
+    if (user is null || !StaffScheduling.CanCreate(user.Role)) return Forbidden(c);
+    var appointment = await scheduling.FindForEditAsync(user, id, c.RequestAborted);
+    if (appointment is null) return Results.NotFound();
+    var choices = await scheduling.ChoicesAsync(user, c.RequestAborted);
+    var input = new AppointmentInput(appointment.ClientId, appointment.EmployeeId,
+        appointment.ServiceId, appointment.Date);
+    return Html(StaffPages.AppointmentForm(choices, input,
+        anti.GetAndStoreTokens(c).RequestToken!, appointmentId: id, basePath: c.Request.PathBase.Value));
+}).RequireAuthorization();
+app.MapPost("/citas/{id:long}/editar", async (long id, HttpContext c, StaffAuth auth,
+    StaffScheduling scheduling, IAntiforgery anti) =>
+{
+    if (!await ValidForm(c, anti)) return Results.BadRequest();
+    var user = await CurrentStaff(c, auth);
+    if (user is null || !StaffScheduling.CanCreate(user.Role)) return Forbidden(c);
+    var form = await c.Request.ReadFormAsync();
+    var input = new AppointmentInput(ParseId(form["cliente"].ToString()), ParseId(form["barbero"].ToString()),
+        ParseId(form["servicio"].ToString()), form["fecha"].ToString());
+    var choices = await scheduling.ChoicesAsync(user, c.RequestAborted);
+    try { await scheduling.EditAsync(user, id, input, c.RequestAborted); }
+    catch (ArgumentException error)
+    {
+        return Results.Content(StaffPages.AppointmentForm(choices, input,
+            anti.GetAndStoreTokens(c).RequestToken!, error.Message, id, c.Request.PathBase.Value),
+            "text/html; charset=utf-8", statusCode: 400);
+    }
+    return Results.Redirect(Url(c, "/agenda?actualizada=1"));
+}).RequireAuthorization();
+app.MapPost("/citas/{id:long}/cancelar", async (long id, HttpContext c, StaffAuth auth,
+    StaffScheduling scheduling, IAntiforgery anti) =>
+{
+    if (!await ValidForm(c, anti)) return Results.BadRequest();
+    var user = await CurrentStaff(c, auth);
+    if (user is null || !StaffScheduling.CanCreate(user.Role)) return Forbidden(c);
+    try { await scheduling.CancelAsync(user, id, c.RequestAborted); }
+    catch (ArgumentException error)
+    {
+        var rows = await auth.AppointmentsAsync(user, c.RequestAborted);
+        return Results.Content(StaffPages.Agenda(user, rows, anti.GetAndStoreTokens(c).RequestToken!,
+            c.Request.PathBase.Value, error: error.Message), "text/html; charset=utf-8", statusCode: 400);
+    }
+    return Results.Redirect(Url(c, "/agenda?cancelada=1"));
 }).RequireAuthorization();
 app.MapPost("/agenda/{id:long}/iniciar", async (long id, HttpContext c, StaffAuth auth,
     StaffScheduling scheduling, IAntiforgery anti) =>
@@ -224,7 +274,7 @@ static async Task<IResult> ChangeService(HttpContext c, StaffAuth auth, StaffSch
     {
         var rows = await auth.AppointmentsAsync(user, c.RequestAborted);
         return Results.Content(StaffPages.Agenda(user, rows, anti.GetAndStoreTokens(c).RequestToken!,
-            c.Request.PathBase.Value, false, error.Message), "text/html; charset=utf-8", statusCode: 400);
+            c.Request.PathBase.Value, error: error.Message), "text/html; charset=utf-8", statusCode: 400);
     }
     return Results.Redirect(Url(c, "/agenda"));
 }

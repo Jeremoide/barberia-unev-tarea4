@@ -57,33 +57,48 @@ public static class StaffPages
             """, basePath);
     }
     public static string Agenda(StaffIdentity user, IReadOnlyList<StaffAppointment> appointments, string token,
-        string? basePath = null, bool created = false, string? error = null)
+        string? basePath = null, string? notice = null, string? error = null)
     {
         var rows = string.Join("", appointments.Select(a => $"<tr><td>{E(a.Date.ToString("dd/MM/yyyy HH:mm"))}</td>"
             + $"<td>{E(a.Customer)}</td><td>{E(a.Barber)}</td><td>{E(a.Service)}</td><td>{E(a.Status)}</td>"
-            + $"<td>{(a.Status == "PENDIENTE" ? $"<form class=\"inline-form\" method=\"post\" action=\"agenda/{a.Id}/{(a.Started is null ? "iniciar" : "finalizar")}\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"{E(token)}\"><button type=\"submit\">{(a.Started is null ? "Iniciar" : "Finalizar")}</button></form>" : "")}</td></tr>"));
+            + $"<td>{(a.Status == "PENDIENTE" ? ServiceActions(user, a, token) : "")}</td></tr>"));
         if (rows.Length == 0) rows = "<tr><td colspan=\"6\">No hay citas en los próximos siete días.</td></tr>";
         var title = user.Role == StaffRoles.Barbero ? "Mi agenda" : "Agenda del personal";
         return Layout(title, $"""
             <nav><a href="">← Panel</a></nav><section class="panel"><form class="exit" method="post" action="salir"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}"><button type="submit">Salir</button></form>
-            <h1>{E(title)}</h1>{Error(error)}{(created ? "<p class=\"notice\" role=\"status\">Cita registrada.</p>" : "")}
+            <h1>{E(title)}</h1>{Error(error)}{(notice is null ? "" : $"<p class=\"notice\" role=\"status\">{E(notice)}</p>")}
             <p class="muted">Citas de los próximos siete días. Se muestran hasta 100 por fecha.</p>
             {(StaffScheduling.CanCreate(user.Role) ? "<p><a class=\"button-link\" href=\"citas/nueva\">Nueva cita</a></p>" : "")}
             <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Barbero</th><th>Servicio</th><th>Estado</th><th>Atención</th></tr></thead><tbody>{rows}</tbody></table></div></section>
             """, basePath);
     }
-    public static string AppointmentForm(AppointmentChoices choices, AppointmentInput input, string token,
-        string? error = null, string? basePath = null)
+    private static string ServiceActions(StaffIdentity user, StaffAppointment appointment, string token)
     {
-        return Layout("Nueva cita", $"""
-            <nav><a href="agenda">← Agenda</a></nav><section class="panel auth"><h1>Nueva cita</h1>{Error(error)}
-            <form method="post" action="citas/nueva"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}">
+        var action = appointment.Started is null ? "iniciar" : "finalizar";
+        var label = appointment.Started is null ? "Iniciar" : "Finalizar";
+        var service = $"<form class=\"inline-form\" method=\"post\" action=\"agenda/{appointment.Id}/{action}\">"
+            + $"<input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"{E(token)}\"><button type=\"submit\">{label}</button></form>";
+        if (appointment.Started is not null || !StaffScheduling.CanCreate(user.Role)) return service;
+        return service
+            + $" <a href=\"citas/{appointment.Id}/editar\">Editar</a> "
+            + $"<form class=\"inline-form\" method=\"post\" action=\"citas/{appointment.Id}/cancelar\">"
+            + $"<input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"{E(token)}\"><button type=\"submit\" onclick=\"return confirm('¿Cancelar esta cita?')\">Cancelar</button></form>";
+    }
+    public static string AppointmentForm(AppointmentChoices choices, AppointmentInput input, string token,
+        string? error = null, long appointmentId = 0, string? basePath = null)
+    {
+        bool editing = appointmentId > 0;
+        var title = editing ? "Editar cita" : "Nueva cita";
+        var submit = editing ? $"citas/{appointmentId}/editar" : "citas/nueva";
+        return Layout(title, $"""
+            <nav><a href="agenda">← Agenda</a></nav><section class="panel auth"><h1>{E(title)}</h1>{Error(error)}
+            <form method="post" action="{submit}"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}">
             <label for="cliente">Cliente</label><select id="cliente" name="cliente" required><option value="">Seleccione</option>{OptionHtml(choices.Clients, input.ClientId)}</select>
             <p class="muted"><a href="clientes/nuevo">¿Falta el cliente? Añádelo primero.</a></p>
             <label for="barbero">Barbero</label><select id="barbero" name="barbero" required><option value="">Seleccione</option>{OptionHtml(choices.Employees, input.EmployeeId)}</select>
             <label for="servicio">Servicio</label><select id="servicio" name="servicio" required><option value="">Seleccione</option>{OptionHtml(choices.Services, input.ServiceId)}</select>
             <label for="fecha">Fecha y hora</label><input id="fecha" name="fecha" type="datetime-local" value="{E(input.Date)}" required>
-            <button type="submit">Registrar cita</button></form></section>
+            <button type="submit">{(editing ? "Guardar cambios" : "Registrar cita")}</button></form></section>
             """, basePath);
     }
     private static string OptionHtml(IReadOnlyList<ScheduleOption> choices, long selected) =>

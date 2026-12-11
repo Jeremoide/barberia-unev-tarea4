@@ -7,6 +7,7 @@ public sealed record ScheduleOption(long Id, string Name);
 public sealed record AppointmentInput(long ClientId, long EmployeeId, long ServiceId, string Date);
 public sealed record AppointmentChoices(IReadOnlyList<ScheduleOption> Clients,
     IReadOnlyList<ScheduleOption> Employees, IReadOnlyList<ScheduleOption> Services);
+public sealed record StaffAppointmentEdit(long Id, long ClientId, long EmployeeId, long ServiceId, string Date);
 
 public sealed class StaffScheduling(StaffAuth auth)
 {
@@ -24,8 +25,35 @@ public sealed class StaffScheduling(StaffAuth auth)
     }
 
     public async Task<long> CreateAsync(StaffIdentity user, AppointmentInput input, CancellationToken ct)
+        => await SaveAsync(user, 0, input, ct);
+
+    public async Task<long> EditAsync(StaffIdentity user, long id, AppointmentInput input, CancellationToken ct)
+    {
+        if (id <= 0) throw new ArgumentException("Cita inexistente.");
+        return await SaveAsync(user, id, input, ct);
+    }
+
+    public async Task<StaffAppointmentEdit?> FindForEditAsync(StaffIdentity user, long id, CancellationToken ct)
     {
         RequireCreate(user);
+        if (id <= 0) return null;
+        await using var connection = new MySqlConnection(auth.ConnectionString);
+        await connection.OpenAsync(ct);
+        await using var command = new MySqlCommand(
+            "SELECT id,cliente_id,empleado_id,servicio_id,fecha FROM citas "
+            + "WHERE id=@id AND estado='PENDIENTE' AND inicio_servicio IS NULL", connection);
+        command.Parameters.AddWithValue("@id", id);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return null;
+        return new(reader.GetInt64("id"), reader.GetInt64("cliente_id"), reader.GetInt64("empleado_id"),
+            reader.GetInt64("servicio_id"), reader.GetDateTime("fecha").ToString("yyyy-MM-ddTHH:mm",
+                CultureInfo.InvariantCulture));
+    }
+
+    private async Task<long> SaveAsync(StaffIdentity user, long id, AppointmentInput input, CancellationToken ct)
+    {
+        RequireCreate(user);
+        bool creating = id == 0;
         if (input.ClientId <= 0 || input.EmployeeId <= 0 || input.ServiceId <= 0)
             throw new ArgumentException("Seleccione cliente, barbero y servicio.");
         if (!DateTime.TryParseExact(input.Date, "yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture,
@@ -35,6 +63,15 @@ public sealed class StaffScheduling(StaffAuth auth)
         await using var connection = new MySqlConnection(auth.ConnectionString);
         await connection.OpenAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
+        if (id > 0)
+        {
+            await using var current = new MySqlCommand(
+                "SELECT id FROM citas WHERE id=@id AND estado='PENDIENTE' AND inicio_servicio IS NULL FOR UPDATE",
+                connection, tx);
+            current.Parameters.AddWithValue("@id", id);
+            if (await current.ExecuteScalarAsync(ct) is null)
+                throw new ArgumentException("Solo se editan citas pendientes que aún no iniciaron.");
+        }
         if (await Scalar(connection, tx, "SELECT id FROM empleados WHERE id=@employee FOR UPDATE", ct,
                 ("@employee", input.EmployeeId)) is null)
             throw new ArgumentException("Barbero inexistente.");
@@ -63,8 +100,10 @@ public sealed class StaffScheduling(StaffAuth auth)
                 ("@start", date.TimeOfDay), ("@end", end.TimeOfDay)) is null)
             throw new ArgumentException("La hora está fuera del horario del barbero.");
         if (await Scalar(connection, tx,
-                "SELECT id FROM citas WHERE estado<>'CANCELADA' AND (empleado_id=@employee OR cliente_id=@client) "
+                "SELECT id FROM citas WHERE id<>@id AND estado<>'CANCELADA' "
+                + "AND (empleado_id=@employee OR cliente_id=@client) "
                 + "AND fecha<@end AND TIMESTAMPADD(MINUTE,duracion_acordada,fecha)>@start LIMIT 1", ct,
+                ("@id", id),
                 ("@employee", input.EmployeeId), ("@client", input.ClientId),
                 ("@end", end), ("@start", date)) is not null)
             throw new ArgumentException("Cliente o barbero ocupado en ese intervalo.");
@@ -72,17 +111,55 @@ public sealed class StaffScheduling(StaffAuth auth)
             ("@employee", input.EmployeeId));
         if (agenda is null) throw new ArgumentException("El barbero no tiene agenda configurada.");
 
-        await using var insert = new MySqlCommand(
-            "INSERT INTO citas(cliente_id,empleado_id,servicio_id,agenda_id,fecha,precio_acordado,duracion_acordada) "
-            + "VALUES (@client,@employee,@service,@agenda,@date,@price,@minutes)", connection, tx);
-        Add(insert, ("@client", input.ClientId), ("@employee", input.EmployeeId),
-            ("@service", input.ServiceId), ("@agenda", agenda), ("@date", date),
-            ("@price", price), ("@minutes", minutes));
-        await insert.ExecuteNonQueryAsync(ct);
-        long id = insert.LastInsertedId;
-        await Audit(connection, tx, user.Id, "CITA_CREADA", id, ct);
+        if (id == 0)
+        {
+            await using var insert = new MySqlCommand(
+                "INSERT INTO citas(cliente_id,empleado_id,servicio_id,agenda_id,fecha,precio_acordado,duracion_acordada) "
+                + "VALUES (@client,@employee,@service,@agenda,@date,@price,@minutes)", connection, tx);
+            Add(insert, ("@client", input.ClientId), ("@employee", input.EmployeeId),
+                ("@service", input.ServiceId), ("@agenda", agenda), ("@date", date),
+                ("@price", price), ("@minutes", minutes));
+            await insert.ExecuteNonQueryAsync(ct);
+            id = insert.LastInsertedId;
+        }
+        else
+        {
+            await using var update = new MySqlCommand(
+                "UPDATE citas SET cliente_id=@client,empleado_id=@employee,servicio_id=@service,"
+                + "agenda_id=@agenda,fecha=@date,precio_acordado=@price,duracion_acordada=@minutes "
+                + "WHERE id=@id AND estado='PENDIENTE' AND inicio_servicio IS NULL", connection, tx);
+            Add(update, ("@client", input.ClientId), ("@employee", input.EmployeeId),
+                ("@service", input.ServiceId), ("@agenda", agenda), ("@date", date),
+                ("@price", price), ("@minutes", minutes), ("@id", id));
+            if (await update.ExecuteNonQueryAsync(ct) != 1)
+                throw new ArgumentException("La cita cambió y ya no se puede editar.");
+        }
+        await Audit(connection, tx, user.Id, creating ? "CITA_CREADA" : "CITA_EDITADA", id, ct);
         await tx.CommitAsync(ct);
         return id;
+    }
+
+    public async Task CancelAsync(StaffIdentity user, long id, CancellationToken ct)
+    {
+        RequireCreate(user);
+        if (id <= 0) throw new ArgumentException("Cita inexistente.");
+        await using var connection = new MySqlConnection(auth.ConnectionString);
+        await connection.OpenAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(ct);
+        await using var command = new MySqlCommand(
+            "SELECT id FROM citas WHERE id=@id AND estado='PENDIENTE' AND inicio_servicio IS NULL FOR UPDATE",
+            connection, tx);
+        command.Parameters.AddWithValue("@id", id);
+        if (await command.ExecuteScalarAsync(ct) is null)
+            throw new ArgumentException("Solo se cancelan citas pendientes que aún no iniciaron.");
+        await Execute(connection, tx,
+            "UPDATE citas SET estado='CANCELADA' WHERE id=@id AND estado='PENDIENTE' AND inicio_servicio IS NULL",
+            ct, ("@id", id));
+        await Execute(connection, tx,
+            "UPDATE turnos SET estado='CANCELADO' WHERE cita_id=@id AND estado IN ('EN_ESPERA','EN_CURSO')",
+            ct, ("@id", id));
+        await Audit(connection, tx, user.Id, "CITA_CANCELADA", id, ct);
+        await tx.CommitAsync(ct);
     }
 
     public async Task ChangeServiceStateAsync(StaffIdentity user, long id, bool complete, CancellationToken ct)
