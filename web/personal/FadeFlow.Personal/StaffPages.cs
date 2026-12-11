@@ -54,8 +54,15 @@ public static class StaffPages
             <div class="card"><h2>Sesión protegida</h2><p>Acceso validado con contraseña y segundo factor.</p></div>
             <div class="card"><h2>Tu ámbito</h2><p>{E(scope)}</p></div></div><p><a href="agenda">Ver agenda de los próximos siete días</a></p>
             {(StaffClients.CanManage(role) ? "<p><a href=\"clientes\">Gestionar clientes</a></p>" : "")}
-            {(StaffScheduling.CanCreate(role) ? "<p><a href=\"caja\">Gestionar mi caja</a></p>" : "")}</section>
+            {(StaffScheduling.CanCreate(role) ? "<p><a href=\"caja\">Gestionar mi caja</a></p><p><a href=\"ventas/nueva\">Registrar venta de productos</a></p>" : "")}</section>
             """, basePath);
+    }
+    public static string SaleForm(SaleData data,string token,string? basePath=null,string? error=null,bool sold=false)
+    {
+        var clients=string.Join("",data.Clients.Select(x=>$"<option value=\"{x.Id}\">{E(x.Name)}</option>"));
+        var products=string.Join("",data.Products.Select(x=>$"<label>{E(x.Name)} · {x.Price:C} · disponibles {x.Stock}<input type=\"number\" name=\"producto_{x.Id}\" min=\"0\" max=\"10000\" value=\"0\" {(x.Stock==0?"disabled":"")}></label>"));
+        var msg=sold?"Venta registrada; inventario, caja y puntos actualizados.":"";
+        return Layout("Nueva venta",$"<nav><a href=\"\">← Panel</a></nav><section class=\"panel auth\"><h1>Venta de productos</h1>{Error(error)}{(msg==""?"":$"<p class=\"notice\">{msg}</p>")}<form method=\"post\" action=\"ventas/nueva\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"{E(token)}\"><label>Cliente<select name=\"cliente\" required><option value=\"\">Seleccione</option>{clients}</select></label><h2>Productos y cantidades</h2>{products}<label>Método de pago<select name=\"metodo\"><option>EFECTIVO</option><option>TARJETA</option><option>TRANSFERENCIA</option></select></label><label>Efectivo recibido (para pagos en efectivo)<input type=\"number\" min=\"0\" step=\"0.01\" name=\"recibido\" value=\"0\" required></label><button>Registrar venta</button></form></section>",basePath);
     }
     public static string Cash(StaffIdentity user, CashStatus state, string token, string? basePath=null, string? message=null, string? error=null)
     {

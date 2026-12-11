@@ -12,6 +12,7 @@ builder.Services.AddSingleton<StaffAuth>();
 builder.Services.AddSingleton<StaffClients>();
 builder.Services.AddSingleton<StaffScheduling>();
 builder.Services.AddSingleton<StaffCash>();
+builder.Services.AddSingleton<StaffSales>();
 builder.Services.AddAntiforgery(o => o.FormFieldName = "__RequestVerificationToken");
 builder.Services.AddRateLimiter(o =>
 {
@@ -136,6 +137,17 @@ app.MapGet("/caja", async (HttpContext c, StaffAuth auth, StaffCash cash, IAntif
     var state = await cash.CurrentAsync(user, c.RequestAborted);
     var message = c.Request.Query.ContainsKey("abierta") ? "Caja abierta." : c.Request.Query.ContainsKey("cerrada") ? "Caja cerrada correctamente." : null;
     return Html(StaffPages.Cash(user, state, anti.GetAndStoreTokens(c).RequestToken!, c.Request.PathBase.Value, message));
+}).RequireAuthorization();
+app.MapGet("/ventas/nueva",async(HttpContext c,StaffAuth auth,StaffSales sales,IAntiforgery anti)=>{
+ var u=await CurrentStaff(c,auth);if(u is null||!StaffScheduling.CanCreate(u.Role))return Forbidden(c);
+ return Html(StaffPages.SaleForm(await sales.ChoicesAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value));
+}).RequireAuthorization();
+app.MapPost("/ventas/nueva",async(HttpContext c,StaffAuth auth,StaffSales sales,IAntiforgery anti)=>{
+ if(!await ValidForm(c,anti))return Results.BadRequest();var u=await CurrentStaff(c,auth);if(u is null||!StaffScheduling.CanCreate(u.Role))return Forbidden(c);
+ var f=await c.Request.ReadFormAsync();var lines=new List<SaleLine>();foreach(var key in f.Keys.Where(k=>k.StartsWith("producto_"))){if(long.TryParse(key[9..],out var product)&&int.TryParse(f[key].ToString(),out var qty)&&qty>0)lines.Add(new(product,qty));}
+ if(!long.TryParse(f["cliente"],out var client)||!decimal.TryParse(f["recibido"],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var received))return Results.BadRequest("Datos de venta inválidos.");
+ try{await sales.SellAsync(u,client,lines,f["metodo"].ToString(),received,c.RequestAborted);}catch(ArgumentException e){return Results.Content(StaffPages.SaleForm(await sales.ChoicesAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,e.Message),"text/html; charset=utf-8",statusCode:400);}
+ return Results.Redirect(Url(c,"/ventas/nueva?vendida=1"));
 }).RequireAuthorization();
 app.MapPost("/caja/{accion}", async (string accion, HttpContext c, StaffAuth auth, StaffCash cash, IAntiforgery anti) =>
 {
