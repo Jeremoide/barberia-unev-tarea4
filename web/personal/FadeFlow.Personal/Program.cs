@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.RateLimiting;
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<StaffAuth>();
 builder.Services.AddSingleton<StaffClients>();
+builder.Services.AddSingleton<StaffScheduling>();
 builder.Services.AddAntiforgery(o => o.FormFieldName = "__RequestVerificationToken");
 builder.Services.AddRateLimiter(o =>
 {
@@ -119,8 +120,41 @@ app.MapGet("/agenda", async (HttpContext c, StaffAuth auth, IAntiforgery anti) =
     var user = await auth.CurrentAsync(id, c.RequestAborted);
     if (user is null) return Forbidden(c);
     var appointments = await auth.AppointmentsAsync(user, c.RequestAborted);
-    return Html(StaffPages.Agenda(user, appointments, anti.GetAndStoreTokens(c).RequestToken!, c.Request.PathBase.Value));
+    return Html(StaffPages.Agenda(user, appointments, anti.GetAndStoreTokens(c).RequestToken!,
+        c.Request.PathBase.Value, c.Request.Query.ContainsKey("creada")));
 }).RequireAuthorization();
+app.MapGet("/citas/nueva", async (HttpContext c, StaffAuth auth, StaffScheduling scheduling, IAntiforgery anti) =>
+{
+    var user = await CurrentStaff(c, auth);
+    if (user is null || !StaffScheduling.CanCreate(user.Role)) return Forbidden(c);
+    var choices = await scheduling.ChoicesAsync(user, c.RequestAborted);
+    return Html(StaffPages.AppointmentForm(choices, new(0, 0, 0, ""),
+        anti.GetAndStoreTokens(c).RequestToken!, basePath: c.Request.PathBase.Value));
+}).RequireAuthorization();
+app.MapPost("/citas/nueva", async (HttpContext c, StaffAuth auth, StaffScheduling scheduling, IAntiforgery anti) =>
+{
+    if (!await ValidForm(c, anti)) return Results.BadRequest();
+    var user = await CurrentStaff(c, auth);
+    if (user is null || !StaffScheduling.CanCreate(user.Role)) return Forbidden(c);
+    var form = await c.Request.ReadFormAsync();
+    var input = new AppointmentInput(ParseId(form["cliente"].ToString()), ParseId(form["barbero"].ToString()),
+        ParseId(form["servicio"].ToString()), form["fecha"].ToString());
+    try { await scheduling.CreateAsync(user, input, c.RequestAborted); }
+    catch (ArgumentException error)
+    {
+        var choices = await scheduling.ChoicesAsync(user, c.RequestAborted);
+        return Results.Content(StaffPages.AppointmentForm(choices, input,
+            anti.GetAndStoreTokens(c).RequestToken!, error.Message, c.Request.PathBase.Value),
+            "text/html; charset=utf-8", statusCode: 400);
+    }
+    return Results.Redirect(Url(c, "/agenda?creada=1"));
+}).RequireAuthorization();
+app.MapPost("/agenda/{id:long}/iniciar", async (long id, HttpContext c, StaffAuth auth,
+    StaffScheduling scheduling, IAntiforgery anti) =>
+    await ChangeService(c, auth, scheduling, anti, id, false)).RequireAuthorization();
+app.MapPost("/agenda/{id:long}/finalizar", async (long id, HttpContext c, StaffAuth auth,
+    StaffScheduling scheduling, IAntiforgery anti) =>
+    await ChangeService(c, auth, scheduling, anti, id, true)).RequireAuthorization();
 app.MapGet("/clientes", async (HttpContext c, StaffAuth auth, StaffClients clients) =>
 {
     var user = await CurrentStaff(c, auth);
@@ -159,6 +193,7 @@ app.Run();
 static IResult Html(string value) => Results.Content(value, "text/html; charset=utf-8");
 static IResult Forbidden(HttpContext c) => Results.Content(StaffPages.Denied(c.Request.PathBase.Value), "text/html; charset=utf-8", statusCode: 403);
 static string Url(HttpContext c, string path) => c.Request.PathBase + path;
+static long ParseId(string value) => long.TryParse(value, out var id) ? id : 0;
 static async Task<StaffIdentity?> CurrentStaff(HttpContext c, StaffAuth auth) =>
     long.TryParse(c.User.FindFirstValue(ClaimTypes.NameIdentifier), out var id)
         ? await auth.CurrentAsync(id, c.RequestAborted) : null;
@@ -176,6 +211,22 @@ static async Task<IResult> SaveClient(HttpContext c, StaffAuth auth, StaffClient
             anti.GetAndStoreTokens(c).RequestToken!, e.Message, c.Request.PathBase.Value), "text/html; charset=utf-8", statusCode: 400);
     }
     return Results.Redirect(Url(c, "/clientes?guardado=1"));
+}
+static async Task<IResult> ChangeService(HttpContext c, StaffAuth auth, StaffScheduling scheduling,
+    IAntiforgery anti, long id, bool complete)
+{
+    if (!await ValidForm(c, anti)) return Results.BadRequest();
+    var user = await CurrentStaff(c, auth);
+    if (user is null) return Forbidden(c);
+    try { await scheduling.ChangeServiceStateAsync(user, id, complete, c.RequestAborted); }
+    catch (UnauthorizedAccessException) { return Forbidden(c); }
+    catch (ArgumentException error)
+    {
+        var rows = await auth.AppointmentsAsync(user, c.RequestAborted);
+        return Results.Content(StaffPages.Agenda(user, rows, anti.GetAndStoreTokens(c).RequestToken!,
+            c.Request.PathBase.Value, false, error.Message), "text/html; charset=utf-8", statusCode: 400);
+    }
+    return Results.Redirect(Url(c, "/agenda"));
 }
 static async Task<bool> ValidForm(HttpContext c, IAntiforgery anti)
 {

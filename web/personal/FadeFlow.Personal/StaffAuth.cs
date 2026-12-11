@@ -6,7 +6,7 @@ namespace FadeFlow.Personal;
 
 public sealed record StaffIdentity(long Id, string Name, string Username, string Role, long EmployeeId);
 public sealed record StaffAppointment(long Id, DateTime Date, string Customer, string Barber,
-    string Service, string Status);
+    string Service, string Status, DateTime? Started);
 public enum BeginStatus { Invalid, EnrollmentRequired, Challenge }
 public sealed record BeginResult(BeginStatus Status, string? Token = null);
 internal sealed record PendingChallenge(long UserId, DateTimeOffset Expires);
@@ -156,7 +156,7 @@ public sealed class StaffAuth
             return Array.Empty<StaffAppointment>();
         await using var connection = new MySqlConnection(connectionString);
         await connection.OpenAsync(ct);
-        var sql = "SELECT c.id,c.fecha,cl.nombre cliente,e.nombre barbero,s.nombre servicio,c.estado "
+        var sql = "SELECT c.id,c.fecha,cl.nombre cliente,e.nombre barbero,s.nombre servicio,c.estado,c.inicio_servicio "
             + "FROM citas c JOIN clientes cl ON cl.id=c.cliente_id "
             + "JOIN empleados e ON e.id=c.empleado_id JOIN servicios s ON s.id=c.servicio_id "
             + "WHERE c.fecha >= @from AND c.fecha < @until"
@@ -169,9 +169,13 @@ public sealed class StaffAuth
         await using var reader = await command.ExecuteReaderAsync(ct);
         var appointments = new List<StaffAppointment>();
         while (await reader.ReadAsync(ct))
+        {
+            int start = reader.GetOrdinal("inicio_servicio");
             appointments.Add(new(reader.GetInt64("id"), reader.GetDateTime("fecha"),
                 reader.GetString("cliente"), reader.GetString("barbero"),
-                reader.GetString("servicio"), reader.GetString("estado")));
+                reader.GetString("servicio"), reader.GetString("estado"),
+                reader.IsDBNull(start) ? null : reader.GetDateTime(start)));
+        }
         return appointments;
     }
 

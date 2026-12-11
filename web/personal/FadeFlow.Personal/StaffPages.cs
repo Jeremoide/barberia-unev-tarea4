@@ -11,12 +11,12 @@ public static class StaffPages
         header strong{font-size:1.2rem}header span,.muted{color:#b9c8da}main{width:min(100% - 2rem,960px);margin:3rem auto}
         .panel{background:#192b49;border:1px solid #385272;border-radius:16px;padding:2rem;box-shadow:0 15px 40px #0003}.auth{max-width:430px;margin:0 auto}
         h1{font-size:1.8rem;margin:.2rem 0 1.5rem}h2{font-size:1.2rem}label{display:block;margin:1rem 0 .4rem}
-        input:not([type=hidden]){width:100%;padding:.85rem;border:1px solid #6480a2;border-radius:9px;background:#101e35;color:white;font:inherit}
+        input:not([type=hidden]),select{width:100%;padding:.85rem;border:1px solid #6480a2;border-radius:9px;background:#101e35;color:white;font:inherit}
         input:focus{outline:2px solid #78a9ff}button{border:0;border-radius:9px;padding:.85rem 1.1rem;background:#2970e2;color:white;font:inherit;font-weight:700;cursor:pointer}
         button:hover{background:#3c84f3}.auth button{width:100%;margin-top:1.4rem}.notice{padding:.8rem 1rem;border:1px solid #e9af51;color:#ffd38a;border-radius:9px;margin-bottom:1rem}
         .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:1rem}.card{padding:1.2rem;background:#10213b;border:1px solid #385272;border-radius:12px}.card p{color:#b9c8da;margin-bottom:0}
         .table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:580px}th,td{text-align:left;padding:.8rem;border-bottom:1px solid #385272}th{color:#b9c8da}nav{margin-bottom:1.2rem}
-        .actions{display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;margin:1.2rem 0}.actions input{max-width:360px}.button-link{display:inline-block;padding:.8rem 1rem;border-radius:9px;background:#2970e2;color:white;text-decoration:none;font-weight:700}.button-link:hover{background:#3c84f3}
+        .actions{display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;margin:1.2rem 0}.actions input{max-width:360px}.button-link{display:inline-block;padding:.8rem 1rem;border-radius:9px;background:#2970e2;color:white;text-decoration:none;font-weight:700}.button-link:hover{background:#3c84f3}.inline-form{display:inline}.inline-form button{padding:.5rem .7rem;white-space:nowrap}
         .exit{float:right}.exit button{background:#344f72;padding:.6rem .9rem}@media(max-width:600px){header{flex-direction:column}main{margin:1.5rem auto}.panel{padding:1.3rem}}
         """;
     private static string Layout(string title, string body, string? basePath = null) => $"""
@@ -56,18 +56,38 @@ public static class StaffPages
             {(StaffClients.CanManage(role) ? "<p><a href=\"clientes\">Gestionar clientes</a></p>" : "")}</section>
             """, basePath);
     }
-    public static string Agenda(StaffIdentity user, IReadOnlyList<StaffAppointment> appointments, string token, string? basePath = null)
+    public static string Agenda(StaffIdentity user, IReadOnlyList<StaffAppointment> appointments, string token,
+        string? basePath = null, bool created = false, string? error = null)
     {
         var rows = string.Join("", appointments.Select(a => $"<tr><td>{E(a.Date.ToString("dd/MM/yyyy HH:mm"))}</td>"
-            + $"<td>{E(a.Customer)}</td><td>{E(a.Barber)}</td><td>{E(a.Service)}</td><td>{E(a.Status)}</td></tr>"));
-        if (rows.Length == 0) rows = "<tr><td colspan=\"5\">No hay citas en los próximos siete días.</td></tr>";
+            + $"<td>{E(a.Customer)}</td><td>{E(a.Barber)}</td><td>{E(a.Service)}</td><td>{E(a.Status)}</td>"
+            + $"<td>{(a.Status == "PENDIENTE" ? $"<form class=\"inline-form\" method=\"post\" action=\"agenda/{a.Id}/{(a.Started is null ? "iniciar" : "finalizar")}\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"{E(token)}\"><button type=\"submit\">{(a.Started is null ? "Iniciar" : "Finalizar")}</button></form>" : "")}</td></tr>"));
+        if (rows.Length == 0) rows = "<tr><td colspan=\"6\">No hay citas en los próximos siete días.</td></tr>";
         var title = user.Role == StaffRoles.Barbero ? "Mi agenda" : "Agenda del personal";
         return Layout(title, $"""
             <nav><a href="">← Panel</a></nav><section class="panel"><form class="exit" method="post" action="salir"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}"><button type="submit">Salir</button></form>
-            <h1>{E(title)}</h1><p class="muted">Citas de los próximos siete días. Se muestran hasta 100 por fecha.</p>
-            <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Barbero</th><th>Servicio</th><th>Estado</th></tr></thead><tbody>{rows}</tbody></table></div></section>
+            <h1>{E(title)}</h1>{Error(error)}{(created ? "<p class=\"notice\" role=\"status\">Cita registrada.</p>" : "")}
+            <p class="muted">Citas de los próximos siete días. Se muestran hasta 100 por fecha.</p>
+            {(StaffScheduling.CanCreate(user.Role) ? "<p><a class=\"button-link\" href=\"citas/nueva\">Nueva cita</a></p>" : "")}
+            <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Barbero</th><th>Servicio</th><th>Estado</th><th>Atención</th></tr></thead><tbody>{rows}</tbody></table></div></section>
             """, basePath);
     }
+    public static string AppointmentForm(AppointmentChoices choices, AppointmentInput input, string token,
+        string? error = null, string? basePath = null)
+    {
+        return Layout("Nueva cita", $"""
+            <nav><a href="agenda">← Agenda</a></nav><section class="panel auth"><h1>Nueva cita</h1>{Error(error)}
+            <form method="post" action="citas/nueva"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}">
+            <label for="cliente">Cliente</label><select id="cliente" name="cliente" required><option value="">Seleccione</option>{OptionHtml(choices.Clients, input.ClientId)}</select>
+            <p class="muted"><a href="clientes/nuevo">¿Falta el cliente? Añádelo primero.</a></p>
+            <label for="barbero">Barbero</label><select id="barbero" name="barbero" required><option value="">Seleccione</option>{OptionHtml(choices.Employees, input.EmployeeId)}</select>
+            <label for="servicio">Servicio</label><select id="servicio" name="servicio" required><option value="">Seleccione</option>{OptionHtml(choices.Services, input.ServiceId)}</select>
+            <label for="fecha">Fecha y hora</label><input id="fecha" name="fecha" type="datetime-local" value="{E(input.Date)}" required>
+            <button type="submit">Registrar cita</button></form></section>
+            """, basePath);
+    }
+    private static string OptionHtml(IReadOnlyList<ScheduleOption> choices, long selected) =>
+        string.Join("", choices.Select(o => $"<option value=\"{o.Id}\"{(o.Id == selected ? " selected" : "")}>{E(o.Name)}</option>"));
     public static string Clients(IReadOnlyList<StaffClient> clients, string search, bool saved, string? basePath = null)
     {
         var rows = string.Join("", clients.Select(c => $"<tr><td>{E(c.Name)}</td><td>{E(c.Phone)}</td>"

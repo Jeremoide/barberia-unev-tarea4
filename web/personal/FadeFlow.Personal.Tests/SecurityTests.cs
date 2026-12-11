@@ -47,4 +47,26 @@ public class SecurityTests
         Assert.Contains("action=\"clientes/nuevo\"", html);
         Assert.DoesNotContain("<script>", html);
     }
+
+    [Theory]
+    [InlineData(StaffRoles.Administrador, true)]
+    [InlineData(StaffRoles.Encargado, true)]
+    [InlineData(StaffRoles.Recepcionista, true)]
+    [InlineData(StaffRoles.Barbero, false)]
+    public void AppointmentCreationFollowsRole(string role, bool canCreate)
+    {
+        Assert.Equal(canCreate, StaffScheduling.CanCreate(role));
+    }
+
+    [Fact]
+    public void BarberAgendaShowsOwnServiceActionsWithoutClientDirectory()
+    {
+        var barber = new StaffIdentity(2, "Barbero", "barbero", StaffRoles.Barbero, 7);
+        var appointment = new StaffAppointment(91, new DateTime(2030, 1, 2, 10, 0, 0),
+            "Cliente", "Barbero", "Corte", "PENDIENTE", null);
+        var page = StaffPages.Agenda(barber, [appointment], "public-test-token", "/personal");
+        Assert.Contains("action=\"agenda/91/iniciar\"", page);
+        Assert.DoesNotContain("citas/nueva", page);
+        Assert.DoesNotContain("clientes/nuevo", page);
+    }
 }

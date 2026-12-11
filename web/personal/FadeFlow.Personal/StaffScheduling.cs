@@ -1,0 +1,187 @@
+using System.Globalization;
+using MySqlConnector;
+
+namespace FadeFlow.Personal;
+
+public sealed record ScheduleOption(long Id, string Name);
+public sealed record AppointmentInput(long ClientId, long EmployeeId, long ServiceId, string Date);
+public sealed record AppointmentChoices(IReadOnlyList<ScheduleOption> Clients,
+    IReadOnlyList<ScheduleOption> Employees, IReadOnlyList<ScheduleOption> Services);
+
+public sealed class StaffScheduling(StaffAuth auth)
+{
+    public static bool CanCreate(string role) => role is StaffRoles.Administrador
+        or StaffRoles.Encargado or StaffRoles.Recepcionista;
+
+    public async Task<AppointmentChoices> ChoicesAsync(StaffIdentity user, CancellationToken ct)
+    {
+        RequireCreate(user);
+        await using var connection = new MySqlConnection(auth.ConnectionString);
+        await connection.OpenAsync(ct);
+        return new(await Options(connection, "SELECT id,nombre FROM clientes WHERE activo=1 ORDER BY nombre,id", ct),
+            await Options(connection, "SELECT id,nombre FROM empleados ORDER BY nombre,id", ct),
+            await Options(connection, "SELECT id,nombre FROM servicios WHERE activo=1 ORDER BY nombre,id", ct));
+    }
+
+    public async Task<long> CreateAsync(StaffIdentity user, AppointmentInput input, CancellationToken ct)
+    {
+        RequireCreate(user);
+        if (input.ClientId <= 0 || input.EmployeeId <= 0 || input.ServiceId <= 0)
+            throw new ArgumentException("Seleccione cliente, barbero y servicio.");
+        if (!DateTime.TryParseExact(input.Date, "yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var date) || date <= BusinessNow())
+            throw new ArgumentException("Use una fecha y hora futuras.");
+
+        await using var connection = new MySqlConnection(auth.ConnectionString);
+        await connection.OpenAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(ct);
+        if (await Scalar(connection, tx, "SELECT id FROM empleados WHERE id=@employee FOR UPDATE", ct,
+                ("@employee", input.EmployeeId)) is null)
+            throw new ArgumentException("Barbero inexistente.");
+        if (await Scalar(connection, tx, "SELECT id FROM clientes WHERE id=@client AND activo=1 FOR UPDATE", ct,
+                ("@client", input.ClientId)) is null)
+            throw new ArgumentException("Cliente inactivo o inexistente.");
+
+        decimal price;
+        int minutes;
+        await using (var service = new MySqlCommand(
+            "SELECT precio,duracion_minutos FROM servicios WHERE id=@service AND activo=1", connection, tx))
+        {
+            service.Parameters.AddWithValue("@service", input.ServiceId);
+            await using var reader = await service.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct)) throw new ArgumentException("Servicio inexistente.");
+            price = reader.GetDecimal("precio");
+            minutes = reader.GetInt32("duracion_minutos");
+        }
+        var end = date.AddMinutes(minutes);
+        if (end.Date != date.Date) throw new ArgumentException("La cita debe terminar el mismo día.");
+        int weekday = date.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)date.DayOfWeek;
+        if (await Scalar(connection, tx,
+                "SELECT id FROM horarios_trabajo WHERE empleado_id=@employee AND dia_semana=@weekday "
+                + "AND hora_inicio<=@start AND hora_fin>=@end LIMIT 1", ct,
+                ("@employee", input.EmployeeId), ("@weekday", weekday),
+                ("@start", date.TimeOfDay), ("@end", end.TimeOfDay)) is null)
+            throw new ArgumentException("La hora está fuera del horario del barbero.");
+        if (await Scalar(connection, tx,
+                "SELECT id FROM citas WHERE estado<>'CANCELADA' AND (empleado_id=@employee OR cliente_id=@client) "
+                + "AND fecha<@end AND TIMESTAMPADD(MINUTE,duracion_acordada,fecha)>@start LIMIT 1", ct,
+                ("@employee", input.EmployeeId), ("@client", input.ClientId),
+                ("@end", end), ("@start", date)) is not null)
+            throw new ArgumentException("Cliente o barbero ocupado en ese intervalo.");
+        var agenda = await Scalar(connection, tx, "SELECT id FROM agendas WHERE empleado_id=@employee", ct,
+            ("@employee", input.EmployeeId));
+        if (agenda is null) throw new ArgumentException("El barbero no tiene agenda configurada.");
+
+        await using var insert = new MySqlCommand(
+            "INSERT INTO citas(cliente_id,empleado_id,servicio_id,agenda_id,fecha,precio_acordado,duracion_acordada) "
+            + "VALUES (@client,@employee,@service,@agenda,@date,@price,@minutes)", connection, tx);
+        Add(insert, ("@client", input.ClientId), ("@employee", input.EmployeeId),
+            ("@service", input.ServiceId), ("@agenda", agenda), ("@date", date),
+            ("@price", price), ("@minutes", minutes));
+        await insert.ExecuteNonQueryAsync(ct);
+        long id = insert.LastInsertedId;
+        await Audit(connection, tx, user.Id, "CITA_CREADA", id, ct);
+        await tx.CommitAsync(ct);
+        return id;
+    }
+
+    public async Task ChangeServiceStateAsync(StaffIdentity user, long id, bool complete, CancellationToken ct)
+    {
+        if (!StaffRoles.IsKnown(user.Role)) throw new UnauthorizedAccessException();
+        if (id <= 0) throw new ArgumentException("Cita inexistente.");
+        await using var connection = new MySqlConnection(auth.ConnectionString);
+        await connection.OpenAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(ct);
+        var employee = await Scalar(connection, tx, "SELECT empleado_id FROM citas WHERE id=@id", ct, ("@id", id));
+        if (employee is null) throw new ArgumentException("Cita inexistente.");
+        await Scalar(connection, tx, "SELECT id FROM empleados WHERE id=@employee FOR UPDATE", ct,
+            ("@employee", employee));
+        long assigned;
+        string status;
+        DateTime? started;
+        await using (var command = new MySqlCommand(
+            "SELECT empleado_id,estado,inicio_servicio FROM citas WHERE id=@id FOR UPDATE", connection, tx))
+        {
+            command.Parameters.AddWithValue("@id", id);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct)) throw new ArgumentException("Cita inexistente.");
+            assigned = reader.GetInt64("empleado_id");
+            status = reader.GetString("estado");
+            int ordinal = reader.GetOrdinal("inicio_servicio");
+            started = reader.IsDBNull(ordinal) ? null : reader.GetDateTime(ordinal);
+        }
+        if (assigned != employee) throw new InvalidOperationException("La cita cambió durante la operación.");
+        if (user.Role == StaffRoles.Barbero && assigned != user.EmployeeId)
+            throw new UnauthorizedAccessException("Solo puede atender sus propias citas.");
+        if (status != "PENDIENTE") throw new ArgumentException("La cita ya no está pendiente.");
+        if (complete && started is null) throw new ArgumentException("Inicie la atención antes de finalizarla.");
+        if (!complete && started is not null) throw new ArgumentException("La atención ya comenzó.");
+
+        if (!complete)
+        {
+            if (await Scalar(connection, tx,
+                    "SELECT id FROM citas WHERE empleado_id=@employee AND id<>@id AND estado='PENDIENTE' "
+                    + "AND inicio_servicio IS NOT NULL LIMIT 1", ct,
+                    ("@employee", employee), ("@id", id)) is not null)
+                throw new ArgumentException("El barbero ya tiene una atención en curso.");
+            if (await Scalar(connection, tx,
+                    "SELECT id FROM ventas_combo_servicios WHERE empleado_id=@employee AND estado='EN_CURSO' LIMIT 1", ct,
+                    ("@employee", employee)) is not null)
+                throw new ArgumentException("El barbero ya tiene una atención de combo en curso.");
+            await Execute(connection, tx, "UPDATE citas SET inicio_servicio=@now WHERE id=@id", ct,
+                ("@now", BusinessNow()), ("@id", id));
+            await Execute(connection, tx,
+                "UPDATE turnos SET estado='EN_CURSO' WHERE cita_id=@id AND estado='EN_ESPERA'", ct, ("@id", id));
+            await Audit(connection, tx, user.Id, "CITA_INICIADA", id, ct);
+        }
+        else
+        {
+            await Execute(connection, tx,
+                "UPDATE citas SET estado='COMPLETADA',fin_servicio=@now WHERE id=@id", ct,
+                ("@now", BusinessNow()), ("@id", id));
+            await Execute(connection, tx,
+                "UPDATE turnos SET estado='COMPLETADO' WHERE cita_id=@id AND estado IN ('EN_ESPERA','EN_CURSO')", ct,
+                ("@id", id));
+            await Audit(connection, tx, user.Id, "CITA_COMPLETADA", id, ct);
+        }
+        await tx.CommitAsync(ct);
+    }
+
+    private static DateTime BusinessNow() => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow,
+        TimeZoneInfo.FindSystemTimeZoneById("America/Santo_Domingo"));
+    private static void RequireCreate(StaffIdentity user)
+    {
+        if (!CanCreate(user.Role)) throw new UnauthorizedAccessException("Operación no permitida.");
+    }
+    private static async Task<IReadOnlyList<ScheduleOption>> Options(MySqlConnection connection, string sql, CancellationToken ct)
+    {
+        await using var command = new MySqlCommand(sql, connection);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var rows = new List<ScheduleOption>();
+        while (await reader.ReadAsync(ct)) rows.Add(new(reader.GetInt64("id"), reader.GetString("nombre")));
+        return rows;
+    }
+    private static void Add(MySqlCommand command, params (string Name, object Value)[] values)
+    {
+        foreach (var (name, value) in values) command.Parameters.AddWithValue(name, value);
+    }
+    private static async Task<long?> Scalar(MySqlConnection connection, MySqlTransaction tx, string sql,
+        CancellationToken ct, params (string Name, object Value)[] values)
+    {
+        await using var command = new MySqlCommand(sql, connection, tx);
+        Add(command, values);
+        var value = await command.ExecuteScalarAsync(ct);
+        return value is null or DBNull ? null : Convert.ToInt64(value, CultureInfo.InvariantCulture);
+    }
+    private static async Task Execute(MySqlConnection connection, MySqlTransaction tx, string sql,
+        CancellationToken ct, params (string Name, object Value)[] values)
+    {
+        await using var command = new MySqlCommand(sql, connection, tx);
+        Add(command, values);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+    private static Task Audit(MySqlConnection connection, MySqlTransaction tx, long user,
+        string action, long reference, CancellationToken ct) => Execute(connection, tx,
+        "INSERT INTO auditoria(usuario_id,accion,referencia) VALUES (@user,@action,@reference)", ct,
+        ("@user", user), ("@action", action), ("@reference", reference.ToString(CultureInfo.InvariantCulture)));
+}
