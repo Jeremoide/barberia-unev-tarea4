@@ -95,20 +95,31 @@ public class SecurityTests
     [InlineData(StaffRoles.Encargado, true, true, true)]
     [InlineData(StaffRoles.Recepcionista, true, false, true)]
     [InlineData(StaffRoles.Barbero, false, false, false)]
-    public void StaffHomeRendersStyledShortcutsAllowedForRole(
+    public void StaffHomeRendersDashboardAndShortcutsAllowedForRole(
         string role, bool canManageClients, bool canManageUsers, bool canCreateSales)
     {
-        var html = StaffPages.Home("Jeremy", role, "csrf-test", "/personal");
+        var user = new StaffIdentity(1, "Jeremy", "jeremy", role, role == StaffRoles.Barbero ? 7 : 0);
+        var data = new StaffDashboardData(
+            [new("Citas del período", 4), new("Pendientes", 1), new("Completadas", 3), new("Clientes atendidos", 3)],
+            [new("Corte", 3)], [new("11/12", 4)],
+            [new(new DateTime(2030, 1, 2, 10, 0, 0), "Cliente", "Corte", "PENDIENTE")],
+            new Dictionary<string, decimal>());
+        var html = StaffPages.Home(user, data, "csrf-test", new DateOnly(2030, 1, 1), new DateOnly(2030, 1, 7), "/personal");
 
         Assert.Contains("<base href=\"/personal/\">", html);
-        Assert.Contains("class=\"panel dashboard-panel\"", html);
-        Assert.Contains("class=\"grid quick-links\"", html);
-        Assert.Contains("class=\"quick-link\" href=\"agenda\"", html);
-        Assert.Contains("class=\"quick-link\" href=\"reportes\"", html);
-        Assert.Equal(canManageClients, html.Contains("class=\"quick-link\" href=\"clientes\""));
-        Assert.Equal(canManageUsers, html.Contains("class=\"quick-link\" href=\"usuarios\""));
-        Assert.Equal(canCreateSales, html.Contains("class=\"quick-link\" href=\"caja\""));
-        Assert.DoesNotContain("<script>Jeremy</script>", StaffPages.Home(
-            "<script>Jeremy</script>", role, "csrf-test"));
+        Assert.Contains("class=\"workspace-side\"", html);
+        Assert.Contains("class=\"kpis\"", html);
+        Assert.Contains("Servicios reservados", html);
+        Assert.Contains("Citas por día", html);
+        Assert.Contains("href=\"agenda\"", html);
+        Assert.Contains("href=\"reportes\"", html);
+        Assert.Equal(canManageClients, html.Contains("href=\"clientes\""));
+        Assert.Equal(canManageUsers, html.Contains("href=\"usuarios\""));
+        Assert.Equal(canCreateSales, html.Contains("href=\"caja\""));
+
+        user = user with { Name = "<script>Jeremy</script>" };
+        html = StaffPages.Home(user, data, "csrf-test", new DateOnly(2030, 1, 1), new DateOnly(2030, 1, 7));
+        Assert.DoesNotContain("<script>Jeremy</script>", html);
+        Assert.Contains("&lt;script&gt;Jeremy&lt;/script&gt;", html);
     }
 }
