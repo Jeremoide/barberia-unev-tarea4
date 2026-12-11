@@ -63,14 +63,15 @@ public static class StaffPages
             links.Add(("Caja", "caja", "▤")); links.Add(("Ventas", "ventas/nueva", "▤")); links.Add(("Combos", "combos", "▤"));
         }
         var sidebar = string.Join("", links.Select((x, i) => $"<a href=\"{E(x.Href)}\"{(i == 0 ? " aria-current=\"page\"" : "")}><span class=\"side-icon\" aria-hidden=\"true\">{E(x.Icon)}</span>{E(x.Title)}</a>"));
-        var kpis = string.Join("", data.Kpis.Select(k => $"<article class=\"kpi\"><span>{E(k.Label)}</span><strong>{(k.Currency ? k.Value.ToString("N2", CultureInfo.GetCultureInfo("es-DO")) : k.Value.ToString("N0", CultureInfo.InvariantCulture))}{(k.Currency ? " RD$" : "")}</strong></article>"));
+        var kpis = string.Join("", data.Kpis.Select(k => $"<article class=\"kpi\"><span>{E(k.Label)}</span><strong>{k.Value.ToString(k.Currency ? "N2" : "N0", k.Currency ? CultureInfo.GetCultureInfo("es-DO") : CultureInfo.InvariantCulture)}</strong></article>"));
         string Chart(string title, IReadOnlyList<DashboardPoint> points, string footer)
         {
             var max = Math.Max(1, points.Count == 0 ? 1 : points.Max(x => x.Value));
             var bars = points.Count == 0 ? "<p class=\"muted\">Sin datos para este período.</p>" : string.Join("", points.Select(p => $"<div class=\"bar-item\" title=\"{E(p.Label)}: {p.Value}\"><span>{p.Value}</span><div class=\"bar\" style=\"height:{Math.Max(2, p.Value * 100 / max)}%\"></div><span>{E(p.Label)}</span></div>"));
             return $"<section class=\"chart\"><h2>{E(title)}</h2><div class=\"bars\" role=\"img\" aria-label=\"{E(title)}\">{bars}</div><p class=\"chart-note\">{E(footer)}</p></section>";
         }
-        var alerts = string.Join(" <span aria-hidden=\"true\">•</span> ", data.Alerts.Select(a => $"<span>{E(a.Key)}: {E(a.Value.ToString("N2", CultureInfo.GetCultureInfo("es-DO")))}</span>"));
+        var alerts = string.Join(" <span aria-hidden=\"true\">•</span> ", data.Alerts.Select(a =>
+            $"<span>{E(a.Key)}: {E(a.Value.ToString(a.Key.EndsWith("RD$", StringComparison.Ordinal) ? "N2" : "N0", CultureInfo.GetCultureInfo("es-DO")))}{(a.Key.EndsWith("RD$", StringComparison.Ordinal) ? " RD$" : "")}</span>"));
         var activityRows = string.Join("", data.Recent.Select(x => $"<tr><td>{E(x.Date.ToString("dd/MM/yyyy HH:mm"))}</td><td>{E(x.Customer)}</td><td>{E(x.Service)}</td><td>{E(x.Status)}</td></tr>"));
         if (activityRows.Length == 0) activityRows = "<tr><td colspan=\"4\">No hay citas en el período seleccionado.</td></tr>";
         var actions = new List<string> { "<a class=\"button-link\" href=\"agenda\">Mi agenda</a>" };
