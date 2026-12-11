@@ -1,7 +1,7 @@
 # FadeFlow: instrucciones del proyecto
 
 - Continúa desde la versión y los cambios más recientes; inspecciona `git status` y conserva los archivos existentes del usuario.
-- FadeFlow es Java 21/JavaFX con Maven y MySQL o MariaDB. La interfaz es de escritorio; las pruebas de navegador no sustituyen las pruebas de JavaFX.
+- FadeFlow es Java 25/JavaFX con Maven y MySQL o MariaDB. La interfaz es de escritorio; las pruebas de navegador no sustituyen las pruebas de JavaFX.
 - Antes de modificar una función, revisa sus permisos, persistencia y funciones relacionadas. Mantén el comportamiento anterior y añade pruebas de regresión para riesgos reales.
 - Prueba operaciones que escriben datos únicamente en bases aisladas con datos sintéticos. No utilices `fadeflow-local` ni una base remota para pruebas de integración o interfaz.
 - No incluyas contraseñas, tokens, claves, datos personales, respaldos, configuración privada ni secretos 2FA en commits, evidencias o mensajes. No reinicies el segundo factor de cuentas reales durante pruebas.

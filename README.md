@@ -4,7 +4,7 @@ Aplicación de escritorio JavaFX para gestión de barbería. Permite administrar
 
 ## Inicio en este equipo
 
-Requiere Java 21 o posterior y Python 3. La instalación configurada usa por defecto la base remota de MyASP.NET:
+Requiere Java 25 o posterior y Python 3. La instalación configurada usa por defecto la base remota de MyASP.NET:
 
 ```bash
 python3 scripts/abrir.py --check

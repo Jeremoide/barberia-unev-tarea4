@@ -3,7 +3,7 @@
 import shutil, subprocess
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
-if not shutil.which('java'): raise SystemExit('Instale Java 21 o superior.')
+if not shutil.which('java'): raise SystemExit('Instale Java 25 o superior.')
 config = root / 'config.local.properties'
 if not config.is_file(): raise SystemExit('Prepare primero la base local de FadeFlow.')
 jar = root / 'fadeflow.jar'
