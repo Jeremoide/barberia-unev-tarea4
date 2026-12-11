@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Globalization;
 using FadeFlow.Personal;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
@@ -10,6 +11,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<StaffAuth>();
 builder.Services.AddSingleton<StaffClients>();
 builder.Services.AddSingleton<StaffScheduling>();
+builder.Services.AddSingleton<StaffCash>();
 builder.Services.AddAntiforgery(o => o.FormFieldName = "__RequestVerificationToken");
 builder.Services.AddRateLimiter(o =>
 {
@@ -126,6 +128,32 @@ app.MapGet("/agenda", async (HttpContext c, StaffAuth auth, IAntiforgery anti) =
         : c.Request.Query.ContainsKey("cobrada") ? "Cobro registrado; factura, caja y comisión actualizadas." : null;
     return Html(StaffPages.Agenda(user, appointments, anti.GetAndStoreTokens(c).RequestToken!,
         c.Request.PathBase.Value, notice));
+}).RequireAuthorization();
+app.MapGet("/caja", async (HttpContext c, StaffAuth auth, StaffCash cash, IAntiforgery anti) =>
+{
+    var user = await CurrentStaff(c, auth);
+    if (user is null || !StaffScheduling.CanCreate(user.Role)) return Forbidden(c);
+    var state = await cash.CurrentAsync(user, c.RequestAborted);
+    var message = c.Request.Query.ContainsKey("abierta") ? "Caja abierta." : c.Request.Query.ContainsKey("cerrada") ? "Caja cerrada correctamente." : null;
+    return Html(StaffPages.Cash(user, state, anti.GetAndStoreTokens(c).RequestToken!, c.Request.PathBase.Value, message));
+}).RequireAuthorization();
+app.MapPost("/caja/{accion}", async (string accion, HttpContext c, StaffAuth auth, StaffCash cash, IAntiforgery anti) =>
+{
+    if (!await ValidForm(c, anti)) return Results.BadRequest();
+    var user = await CurrentStaff(c, auth);
+    if (user is null || !StaffScheduling.CanCreate(user.Role)) return Forbidden(c);
+    var form = await c.Request.ReadFormAsync();
+    if (!decimal.TryParse(form["monto"].ToString(), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var amount))
+        return Results.BadRequest("Monto inválido.");
+    try
+    {
+        if (accion == "abrir") await cash.OpenAsync(user, amount, c.RequestAborted);
+        else if (accion == "cerrar") await cash.CloseAsync(user, amount, c.RequestAborted);
+        else return Results.NotFound();
+    }
+    catch (UnauthorizedAccessException) { return Forbidden(c); }
+    catch (ArgumentException e) { return Results.Content(StaffPages.Cash(user, await cash.CurrentAsync(user, c.RequestAborted), anti.GetAndStoreTokens(c).RequestToken!, c.Request.PathBase.Value, error:e.Message), "text/html; charset=utf-8", statusCode:400); }
+    return Results.Redirect(Url(c, accion == "abrir" ? "/caja?abierta=1" : "/caja?cerrada=1"));
 }).RequireAuthorization();
 app.MapGet("/citas/nueva", async (HttpContext c, StaffAuth auth, StaffScheduling scheduling, IAntiforgery anti) =>
 {

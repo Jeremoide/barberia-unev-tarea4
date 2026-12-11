@@ -53,8 +53,14 @@ public static class StaffPages
             <h1>Bienvenido, {E(name)}</h1><p class="muted">Rol: {E(role)}</p><div class="grid">
             <div class="card"><h2>Sesión protegida</h2><p>Acceso validado con contraseña y segundo factor.</p></div>
             <div class="card"><h2>Tu ámbito</h2><p>{E(scope)}</p></div></div><p><a href="agenda">Ver agenda de los próximos siete días</a></p>
-            {(StaffClients.CanManage(role) ? "<p><a href=\"clientes\">Gestionar clientes</a></p>" : "")}</section>
+            {(StaffClients.CanManage(role) ? "<p><a href=\"clientes\">Gestionar clientes</a></p>" : "")}
+            {(StaffScheduling.CanCreate(role) ? "<p><a href=\"caja\">Gestionar mi caja</a></p>" : "")}</section>
             """, basePath);
+    }
+    public static string Cash(StaffIdentity user, CashStatus state, string token, string? basePath=null, string? message=null, string? error=null)
+    {
+        string body = state.Id is null ? $"<p>Abre tu caja para registrar cobros.</p><form method=\"post\" action=\"caja/abrir\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"{E(token)}\"><label for=\"fondo\">Fondo inicial</label><input id=\"fondo\" name=\"monto\" type=\"number\" min=\"0\" step=\"0.01\" required><button>Abrir caja</button></form>" : $"<p>Abierta: {E(state.Opened!.Value.ToString("dd/MM/yyyy HH:mm"))}</p><p>Fondo: {state.Fund:C} · Movimientos en efectivo: {state.MovementTotal:C}</p><p><strong>Efectivo esperado: {state.Expected:C}</strong></p><form method=\"post\" action=\"caja/cerrar\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"{E(token)}\"><label for=\"contado\">Efectivo contado</label><input id=\"contado\" name=\"monto\" type=\"number\" min=\"0\" step=\"0.01\" required><button>Realizar cierre</button></form>";
+        return Layout("Caja", $"<nav><a href=\"\">← Panel</a></nav><section class=\"panel auth\"><h1>Mi caja</h1>{Error(error)}{(message is null?"":$"<p class=\"notice\">{E(message)}</p>")}{body}</section>",basePath);
     }
     public static string Agenda(StaffIdentity user, IReadOnlyList<StaffAppointment> appointments, string token,
         string? basePath = null, string? notice = null, string? error = null)
