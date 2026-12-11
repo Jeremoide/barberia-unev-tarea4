@@ -63,7 +63,7 @@ public class SecurityTests
     {
         var barber = new StaffIdentity(2, "Barbero", "barbero", StaffRoles.Barbero, 7);
         var appointment = new StaffAppointment(91, new DateTime(2030, 1, 2, 10, 0, 0),
-            "Cliente", "Barbero", "Corte", "PENDIENTE", null);
+            "Cliente", "Barbero", "Corte", "PENDIENTE", null, false);
         var page = StaffPages.Agenda(barber, [appointment], "public-test-token", "/personal");
         Assert.Contains("action=\"agenda/91/iniciar\"", page);
         Assert.DoesNotContain("citas/nueva", page);
