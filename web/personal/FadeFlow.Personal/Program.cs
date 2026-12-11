@@ -122,7 +122,8 @@ app.MapGet("/agenda", async (HttpContext c, StaffAuth auth, IAntiforgery anti) =
     var appointments = await auth.AppointmentsAsync(user, c.RequestAborted);
     string? notice = c.Request.Query.ContainsKey("creada") ? "Cita registrada."
         : c.Request.Query.ContainsKey("actualizada") ? "Cita actualizada."
-        : c.Request.Query.ContainsKey("cancelada") ? "Cita cancelada." : null;
+        : c.Request.Query.ContainsKey("cancelada") ? "Cita cancelada."
+        : c.Request.Query.ContainsKey("cobrada") ? "Cobro registrado; factura, caja y comisión actualizadas." : null;
     return Html(StaffPages.Agenda(user, appointments, anti.GetAndStoreTokens(c).RequestToken!,
         c.Request.PathBase.Value, notice));
 }).RequireAuthorization();
@@ -198,6 +199,22 @@ app.MapPost("/citas/{id:long}/cancelar", async (long id, HttpContext c, StaffAut
             c.Request.PathBase.Value, error: error.Message), "text/html; charset=utf-8", statusCode: 400);
     }
     return Results.Redirect(Url(c, "/agenda?cancelada=1"));
+}).RequireAuthorization();
+app.MapPost("/citas/{id:long}/cobrar", async (long id, HttpContext c, StaffAuth auth,
+    StaffScheduling scheduling, IAntiforgery anti) =>
+{
+    if (!await ValidForm(c, anti)) return Results.BadRequest();
+    var user = await CurrentStaff(c, auth);
+    if (user is null || !StaffScheduling.CanCreate(user.Role)) return Forbidden(c);
+    try { await scheduling.PayAsync(user, id, c.RequestAborted); }
+    catch (UnauthorizedAccessException) { return Forbidden(c); }
+    catch (ArgumentException error)
+    {
+        var rows = await auth.AppointmentsAsync(user, c.RequestAborted);
+        return Results.Content(StaffPages.Agenda(user, rows, anti.GetAndStoreTokens(c).RequestToken!,
+            c.Request.PathBase.Value, error: error.Message), "text/html; charset=utf-8", statusCode: 400);
+    }
+    return Results.Redirect(Url(c, "/agenda?cobrada=1"));
 }).RequireAuthorization();
 app.MapPost("/agenda/{id:long}/iniciar", async (long id, HttpContext c, StaffAuth auth,
     StaffScheduling scheduling, IAntiforgery anti) =>

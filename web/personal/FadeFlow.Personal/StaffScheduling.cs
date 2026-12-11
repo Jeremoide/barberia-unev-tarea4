@@ -162,6 +162,61 @@ public sealed class StaffScheduling(StaffAuth auth)
         await tx.CommitAsync(ct);
     }
 
+    public async Task PayAsync(StaffIdentity user, long id, CancellationToken ct)
+    {
+        RequireCreate(user);
+        if (id <= 0) throw new ArgumentException("Cita inexistente.");
+        await using var connection = new MySqlConnection(auth.ConnectionString);
+        await connection.OpenAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(ct);
+        var box = await Scalar(connection, tx,
+            "SELECT id FROM cajas WHERE usuario_id=@user AND cierre IS NULL FOR UPDATE", ct, ("@user", user.Id));
+        if (box is null) throw new ArgumentException("Abra su caja desde FadeFlow de escritorio antes de cobrar.");
+        long client, employee, serviceId;
+        decimal amount;
+        await using (var command = new MySqlCommand(
+            "SELECT cliente_id,empleado_id,servicio_id,precio_acordado FROM citas WHERE id=@id AND estado='COMPLETADA' FOR UPDATE",
+            connection, tx))
+        {
+            command.Parameters.AddWithValue("@id", id);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct)) throw new ArgumentException("Complete la cita antes de cobrar.");
+            client = reader.GetInt64("cliente_id"); employee = reader.GetInt64("empleado_id");
+            serviceId = reader.GetInt64("servicio_id"); amount = reader.GetDecimal("precio_acordado");
+        }
+        if (await Scalar(connection, tx, "SELECT id FROM pagos WHERE cita_id=@id", ct, ("@id", id)) is not null)
+            throw new ArgumentException("La cita ya fue pagada.");
+        await Scalar(connection, tx, "SELECT id FROM empleados WHERE id=@employee FOR UPDATE", ct,
+            ("@employee", employee));
+        decimal percent = 0;
+        await using (var command = new MySqlCommand(
+            "SELECT porcentaje FROM comision_por_barbero WHERE empleado_id=@employee", connection, tx))
+        {
+            command.Parameters.AddWithValue("@employee", employee);
+            var result = await command.ExecuteScalarAsync(ct);
+            if (result is not null and not DBNull) percent = Convert.ToDecimal(result, CultureInfo.InvariantCulture);
+        }
+        var now = BusinessNow();
+        var commission = amount * percent / 100m;
+        await using var payment = new MySqlCommand("INSERT INTO pagos(cita_id,monto,fecha) VALUES (@id,@amount,@now)", connection, tx);
+        Add(payment, ("@id", id), ("@amount", amount), ("@now", now)); await payment.ExecuteNonQueryAsync(ct);
+        var paymentId = payment.LastInsertedId;
+        await Execute(connection, tx, "INSERT INTO comisiones(pago_id,empleado_id,base,porcentaje,importe,fecha) VALUES (@pago,@employee,@amount,@percent,@commission,@now)", ct,
+            ("@pago", paymentId), ("@employee", employee), ("@amount", amount), ("@percent", percent), ("@commission", commission), ("@now", now));
+        await using var invoice = new MySqlCommand("INSERT INTO facturas(numero,cliente_id,fecha_emision,estado) VALUES (@number,@client,@now,'EMITIDA')", connection, tx);
+        Add(invoice, ("@number", "F-" + Guid.NewGuid().ToString("N")[..12]), ("@client", client), ("@now", now));
+        await invoice.ExecuteNonQueryAsync(ct);
+        await Execute(connection, tx, "INSERT INTO detalles_factura(factura_id,cita_id,descripcion_servicio,importe) VALUES (@invoice,@id,(SELECT nombre FROM servicios WHERE id=@service),@amount)", ct,
+            ("@invoice", invoice.LastInsertedId), ("@id", id), ("@service", serviceId), ("@amount", amount));
+        await Execute(connection, tx, "INSERT INTO movimientos_caja(caja_id,usuario_id,cita_id,importe,concepto,metodo) VALUES (@box,@user,@id,@amount,'COBRO_CITA','EFECTIVO')", ct,
+            ("@box", box.Value), ("@user", user.Id), ("@id", id), ("@amount", amount));
+        int points = (int)decimal.Floor(amount / 100m);
+        await Execute(connection, tx, "INSERT INTO puntos(cliente_id,cita_id,valor,concepto) VALUES (@client,@id,@points,'SERVICIO')", ct,
+            ("@client", client), ("@id", id), ("@points", points));
+        await Audit(connection, tx, user.Id, "COBRO_CITA", id, ct);
+        await tx.CommitAsync(ct);
+    }
+
     public async Task ChangeServiceStateAsync(StaffIdentity user, long id, bool complete, CancellationToken ct)
     {
         if (!StaffRoles.IsKnown(user.Role)) throw new UnauthorizedAccessException();

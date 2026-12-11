@@ -6,8 +6,11 @@ la agenda de los próximos siete días: Administrador, Encargado y Recepcionista
 la agenda general; Barbero solo ve las citas asignadas a su registro de empleado.
 Administrador, Encargado y Recepcionista pueden buscar, añadir y editar clientes
 activos, registrar citas, y editar o cancelar citas pendientes que aún no hayan
-iniciado. Las citas validan horarios y cruces de cliente o barbero antes de
-guardar. El Barbero puede iniciar y finalizar solo las atenciones de su agenda;
+iniciado. Tras completar una cita, Administración, Encargado y Recepción pueden
+cobrarla en efectivo si tienen una caja abierta desde la aplicación de escritorio.
+El cobro genera pago, factura, movimiento de caja, puntos y comisión con el
+porcentaje individual del barbero; la cita queda marcada y no se cobra dos veces.
+Las citas validan horarios y cruces de cliente o barbero antes de guardar. El Barbero puede iniciar y finalizar solo las atenciones de su agenda;
 los demás roles también pueden hacerlo según la aplicación de escritorio. Los
 cambios de clientes, citas y atención dejan registro en `auditoria`.
 
@@ -35,9 +38,10 @@ se aceptan en `Development` y contra `localhost` o `127.0.0.1`.
 Esta etapa implementa inicio de sesión, verificación TOTP, sesiones protegidas,
 control de acceso por rol, consulta de agenda, clientes, creación y edición de
 citas pendientes, cancelación antes de iniciar, e inicio/finalización de
-atenciones. Cobrar, calcular comisiones tras el cobro, gestionar caja, inventario,
-reportes y usuarios aún requiere la aplicación de escritorio. Finalizar una atención en la web no
-registra un pago.
+atenciones y cobro de citas completadas con caja previamente abierta. Gestionar
+caja (apertura y cierre), ventas de productos, inventario, reportes y usuarios aún
+requiere la aplicación de escritorio. Finalizar una atención en la web no registra
+un pago.
 La aplicación de escritorio sigue siendo necesaria para esas operaciones y para
 inscribir el segundo factor.
 

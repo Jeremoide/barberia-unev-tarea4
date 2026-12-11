@@ -60,7 +60,7 @@ public static class StaffPages
         string? basePath = null, string? notice = null, string? error = null)
     {
         var rows = string.Join("", appointments.Select(a => $"<tr><td>{E(a.Date.ToString("dd/MM/yyyy HH:mm"))}</td>"
-            + $"<td>{E(a.Customer)}</td><td>{E(a.Barber)}</td><td>{E(a.Service)}</td><td>{E(a.Status)}</td>"
+            + $"<td>{E(a.Customer)}</td><td>{E(a.Barber)}</td><td>{E(a.Service)}</td><td>{E(a.Status)}{(a.Paid ? " · PAGADA" : "")}</td>"
             + $"<td>{(a.Status == "PENDIENTE" ? ServiceActions(user, a, token) : "")}</td></tr>"));
         if (rows.Length == 0) rows = "<tr><td colspan=\"6\">No hay citas en los próximos siete días.</td></tr>";
         var title = user.Role == StaffRoles.Barbero ? "Mi agenda" : "Agenda del personal";
@@ -74,6 +74,13 @@ public static class StaffPages
     }
     private static string ServiceActions(StaffIdentity user, StaffAppointment appointment, string token)
     {
+        if (appointment.Status != "PENDIENTE")
+        {
+            if (appointment.Status == "COMPLETADA" && !appointment.Paid && StaffScheduling.CanCreate(user.Role))
+                return $"<form class=\"inline-form\" method=\"post\" action=\"citas/{appointment.Id}/cobrar\">"
+                    + $"<input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"{E(token)}\"><button type=\"submit\" onclick=\"return confirm('¿Registrar el cobro en efectivo?')\">Cobrar</button></form>";
+            return appointment.Paid ? "Pagada" : "—";
+        }
         var action = appointment.Started is null ? "iniciar" : "finalizar";
         var label = appointment.Started is null ? "Iniciar" : "Finalizar";
         var service = $"<form class=\"inline-form\" method=\"post\" action=\"agenda/{appointment.Id}/{action}\">"
