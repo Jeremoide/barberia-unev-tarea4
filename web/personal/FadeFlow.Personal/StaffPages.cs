@@ -117,7 +117,7 @@ public static class StaffPages
         string? basePath = null, string? notice = null, string? error = null)
     {
         var rows = string.Join("", appointments.Select(a => $"<tr><td>{E(a.Date.ToString("dd/MM/yyyy HH:mm"))}</td>"
-            + $"<td>{E(a.Customer)}</td><td>{E(a.Barber)}</td><td>{E(a.Service)}{(a.PublicBooking ? " · Solicitud web" : "")}</td><td>{E(a.Status)}{(a.Paid ? " · PAGADA" : "")}</td>"
+            + $"<td>{E(a.Customer)}</td><td>{E(a.Barber)}</td><td>{E(a.Service)}{(a.PublicBooking ? " · Reserva web" : "")}</td><td>{E(a.PublicBooking && a.Status == "PENDIENTE" ? "CONFIRMADA" : a.Status)}{(a.Paid ? " · PAGADA" : "")}</td>"
             + $"<td>{(a.Status == "PENDIENTE" ? ServiceActions(user, a, token) : "")}</td></tr>"));
         if (rows.Length == 0) rows = "<tr><td colspan=\"6\">No hay citas en los próximos siete días.</td></tr>";
         var title = user.Role == StaffRoles.Barbero ? "Mi agenda" : "Agenda del personal";
@@ -204,8 +204,8 @@ public static class StaffPages
         var min = now.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture);
         var max = now.Date.AddDays(7).AddMinutes(-1).ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture);
         var message = registered
-            ? "Tu cita quedó registrada como pendiente. Recepción y el barbero asignado la verán en su agenda; el personal revisará la solicitud para confirmarla."
-            : "Elige un servicio, barbero y horario dentro de los próximos siete días. Verificaremos jornada y disponibilidad antes de guardar.";
+            ? "Tu cita está confirmada y aparecerá en las agendas de recepción y del barbero que elegiste."
+            : "Elige un servicio, barbero y horario dentro de los próximos siete días. Confirmaremos la cita automáticamente si el horario está disponible.";
         var optionsWarning = choices.Barbers.Count == 0 || choices.Services.Count == 0
             ? "Por ahora no hay barberos o servicios disponibles para reservar. Contacta directamente a la barbería."
             : "";
@@ -223,9 +223,22 @@ public static class StaffPages
             <label for="servicio">Servicio</label><select id="servicio" name="servicio" required><option value="">Selecciona un servicio</option>{services}</select>
             <label for="barbero">Barbero</label><select id="barbero" name="barbero" required><option value="">Selecciona un barbero</option>{barbers}</select>
             <label for="fecha">Fecha y hora</label><input id="fecha" name="fecha" type="datetime-local" min="{min}" max="{max}" value="{E(input.Date)}" required>
-            <button type="submit">Solicitar cita</button></form>
-            <p class="muted">La solicitud aparecerá en la agenda del personal y del barbero que selecciones. Si el horario se ocupa, podrás elegir otro.</p>
+            <button type="submit">Confirmar cita</button></form>
+            <p class="muted">Al confirmar, la cita queda registrada inmediatamente en la agenda de recepción y del barbero seleccionado. Si el horario se ocupa antes de guardar, podrás elegir otro.</p>
             </section>
+            """, basePath);
+    }
+    public static string PublicReservationConfirmed(PublicReservationReceipt receipt, string? basePath = null)
+    {
+        var date = receipt.Date.ToString("dddd, d 'de' MMMM 'de' yyyy", CultureInfo.GetCultureInfo("es-DO"));
+        var time = receipt.Date.ToString("HH:mm", CultureInfo.InvariantCulture);
+        return Layout("Cita confirmada", $"""
+            <section class="panel auth"><h1>¡Tu cita está confirmada!</h1>
+            <p class="notice" role="status">La cita quedó guardada. Recepción y el barbero ya pueden verla en sus agendas.</p>
+            <div class="card"><h2>Detalles de la cita</h2><p><strong>Servicio:</strong> {E(receipt.Service)}</p>
+            <p><strong>Barbero:</strong> {E(receipt.Barber)}</p><p><strong>Fecha:</strong> {E(date)}</p>
+            <p><strong>Hora:</strong> {E(time)}</p></div>
+            <p><a class="button-link" href="reservar">Reservar otra cita</a></p></section>
             """, basePath);
     }
     public static string Unavailable(string? basePath = null) => Layout("Servicio no disponible",

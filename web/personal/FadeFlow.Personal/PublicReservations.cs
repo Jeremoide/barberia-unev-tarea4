@@ -8,6 +8,7 @@ public sealed record PublicReservationInput(string Name, string Phone, string Em
     long EmployeeId, long ServiceId, string Date, string Reference);
 public sealed record PublicReservationChoices(IReadOnlyList<ScheduleOption> Barbers,
     IReadOnlyList<ScheduleOption> Services);
+public sealed record PublicReservationReceipt(DateTime Date, string Barber, string Service);
 
 public sealed class PublicReservations(StaffAuth auth)
 {
@@ -134,6 +135,22 @@ public sealed class PublicReservations(StaffAuth auth)
         await receipt.ExecuteNonQueryAsync(ct);
         await tx.CommitAsync(ct);
         return appointmentId;
+    }
+
+    public async Task<PublicReservationReceipt?> ReceiptAsync(long appointmentId, CancellationToken ct)
+    {
+        await using var connection = new MySqlConnection(auth.ConnectionString);
+        await connection.OpenAsync(ct);
+        await using var command = new MySqlCommand(
+            "SELECT c.fecha,e.nombre barbero,s.nombre servicio FROM citas c "
+            + "JOIN reservas_publicas rp ON rp.cita_id=c.id "
+            + "JOIN empleados e ON e.id=c.empleado_id JOIN servicios s ON s.id=c.servicio_id "
+            + "WHERE c.id=@id", connection);
+        command.Parameters.AddWithValue("@id", appointmentId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? new(reader.GetDateTime("fecha"), reader.GetString("barbero"), reader.GetString("servicio"))
+            : null;
     }
 
     public static DateTime BusinessNow() => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, BusinessZone);

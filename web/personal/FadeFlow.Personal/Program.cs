@@ -108,21 +108,25 @@ app.MapGet("/reservar", async (HttpContext c, PublicReservations reservations, I
     var token = anti.GetAndStoreTokens(c).RequestToken!;
     return Html(StaffPages.PublicReservationForm(choices,
         new("", "", "", 0, 0, "", Guid.NewGuid().ToString("D")), token,
-        c.Request.PathBase.Value, c.Request.Query.ContainsKey("registrada")));
+        c.Request.PathBase.Value));
 });
 app.MapPost("/reservar", async (HttpContext c, PublicReservations reservations, IAntiforgery anti) =>
 {
     if (!await ValidForm(c, anti)) return Results.BadRequest();
     var form = await c.Request.ReadFormAsync();
     if (!string.IsNullOrWhiteSpace(form["sitio_web"]))
-        return Results.Redirect(Url(c, "/reservar?registrada=1"));
+        return Results.Redirect(Url(c, "/reservar"));
     var input = new PublicReservationInput(form["nombre"].ToString(), form["telefono"].ToString(),
         form["correo"].ToString(), ParseId(form["barbero"].ToString()), ParseId(form["servicio"].ToString()),
         form["fecha"].ToString(), form["referencia"].ToString());
     try
     {
-        await reservations.CreateAsync(input, c.RequestAborted);
-        return Results.Redirect(Url(c, "/reservar?registrada=1"));
+        var appointmentId = await reservations.CreateAsync(input, c.RequestAborted);
+        var receipt = await reservations.ReceiptAsync(appointmentId, c.RequestAborted);
+        if (receipt is null)
+            return Results.Content("La cita quedó guardada, pero no se pudieron cargar sus detalles. Contacta a recepción.",
+                "text/plain; charset=utf-8", statusCode: 500);
+        return Html(StaffPages.PublicReservationConfirmed(receipt, c.Request.PathBase.Value));
     }
     catch (ArgumentException error)
     {

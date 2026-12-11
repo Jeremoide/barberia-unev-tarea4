@@ -34,7 +34,7 @@ public class PublicReservationTests
 
         Assert.DoesNotContain("<img src=x", html);
         Assert.DoesNotContain("<script>barbero", html);
-        Assert.Contains("registrada como pendiente", html);
+        Assert.Contains("Tu cita está confirmada", html);
         Assert.Contains("type=\"datetime-local\"", html);
     }
 
@@ -47,7 +47,8 @@ public class PublicReservationTests
 
         var html = StaffPages.Agenda(reception, [booking], "csrf-test", "/personal");
 
-        Assert.Contains("Solicitud web", html);
+        Assert.Contains("Reserva web", html);
+        Assert.Contains("CONFIRMADA", html);
         Assert.Contains("citas/91/cancelar", html);
     }
 }

@@ -71,19 +71,22 @@ El formulario público está disponible en
 servicio, barbero activo y una fecha dentro de los
 próximos siete días. El servidor valida la jornada, el precio/duración vigentes,
 los cruces de agenda y del cliente, además de validar los datos antes de guardar.
-La cita aparece como pendiente en la agenda de Recepción y del barbero asignado,
-marcada como «Solicitud web». El formulario aplica protección antifalsificación,
+Al completar el envío, la cita queda confirmada automáticamente y el cliente ve
+el barbero, servicio, fecha y hora elegidos. Aparece como «CONFIRMADA» en las
+agendas de Recepción y del barbero asignado, sin paso de aprobación. Internamente
+se mantiene el estado operativo de cita pendiente de atención para que el barbero
+pueda iniciarla y completarla. El formulario aplica protección antifalsificación,
 un campo señuelo y límite de envíos por dirección IP.
 
 El 11 de diciembre de 2026 se aplicó `database/10_reservas_publicas.sql` en MyASP
 después de probarlo en bases aisladas. El POST de punta a punta se ensayó con
 datos ficticios: repetir la misma referencia creó una sola cita. En MyASP se
 verificó por lectura que existe la tabla y que el formulario público sirve; no se
-insertó ninguna cita de prueba en la base real. La cita se registra como pendiente
-y aparece en las agendas de Recepción y del barbero asignado. La confirmación se
-muestra en pantalla; no se envían correos ni SMS porque FadeFlow todavía no tiene
-un servicio de notificaciones configurado. La validación de escritura y de
-reintentos se ejecutó en el portal local conectado a una base aislada.
+insertó ninguna cita de prueba en la base real. La nueva confirmación registra
+los detalles en pantalla y en las agendas al guardar. No se envían correos ni
+SMS porque FadeFlow todavía no tiene un servicio de notificaciones configurado.
+La validación de escritura y de reintentos se ejecutó en el portal local
+conectado a una base aislada.
 
 La carpeta privada, la CA y las variables del proceso están configuradas. Las
 variables de MyASP se definen a nivel del pool y pueden ser leídas por todos los
