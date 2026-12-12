@@ -17,6 +17,7 @@ public static partial class StaffPages
         };
         var links = new List<(string Title, string Href, string Icon)> { ("Dashboard", "", "▦"), (user.Role == StaffRoles.Barbero ? "Mi agenda" : "Citas", "agenda", "▣") };
         if (StaffClients.CanManage(user.Role)) links.Add(("Clientes", "clientes", "♙"));
+        links.Add(("Roles y permisos", "permisos", "♙"));
         links.Add(("Reportes", "reportes", "▤"));
         if (StaffReports.Allowed(user.Role, "Comisiones")) links.Add((user.Role == StaffRoles.Barbero ? "Mis comisiones" : "Comisiones", "reportes?tipo=Comisiones", "▤"));
         if (StaffUsers.CanManage(user.Role)) links.Add(("Usuarios", "usuarios", "♙"));
@@ -55,6 +56,29 @@ public static partial class StaffPages
             </main></div>
             """, basePath);
     }
+
+    public static string RolePermissions(string? basePath = null)
+    {
+        var cards = string.Join("", StaffPermissions.RoleHierarchy.Select(policy => $"""
+            <article class="role-policy-card">
+              <p class="role-policy-level">Nivel {policy.Level}</p>
+              <h2>{E(StaffPermissions.DisplayRole(policy.Role))}</h2>
+              <p>{E(policy.Summary)}</p>
+              <h3>Puede</h3><p>{E(policy.Permissions)}</p>
+              <h3>Límites del rol</h3><p>{E(policy.Restrictions)}</p>
+            </article>
+            """));
+        return Layout("Roles y permisos", $"""
+            <nav aria-label="Navegación"><a href="">← Dashboard</a></nav>
+            <section class="panel role-policies" aria-labelledby="role-policies-title">
+              <p class="eyebrow">FadeFlow · Control de acceso</p>
+              <h1 id="role-policies-title">Jerarquía de roles y permisos</h1>
+              <p class="muted">Los permisos se comprueban en el servidor en cada operación. Esta tabla describe el alcance del rol en FadeFlow; el menú muestra las funciones disponibles en esta interfaz. Algunas funciones avanzadas siguen en la aplicación de escritorio.</p>
+              <div class="role-policy-grid">{cards}</div>
+            </section>
+            """, basePath);
+    }
+
     public static string PublicReservationForm(PublicReservationChoices choices, PublicReservationInput input,
         string token, string? basePath = null, bool registered = false, string? error = null)
     {

@@ -4,6 +4,7 @@ import edu.unev.barberia.App;
 import edu.unev.barberia.dao.Store;
 import edu.unev.barberia.service.*;
 import edu.unev.barberia.service.BarberiaService.Option;
+import edu.unev.barberia.ui.RolePermissionsPane;
 import java.time.*;
 import java.util.*;
 import javafx.beans.property.SimpleStringProperty;
@@ -50,7 +51,7 @@ public final class PanelController {
     accesosButton.setVisible(App.session.admin());
     accesosButton.setManaged(App.session.admin());
     for (String name :
-        List.of("Dashboard", "Clientes", "Servicios", "Citas", "Usuarios", "Accesos")) {
+        List.of("Dashboard", "Clientes", "Servicios", "Citas", "Roles y permisos", "Usuarios", "Accesos")) {
       if (name.equals("Usuarios") && !App.session.supervisor() || name.equals("Accesos") && !App.session.admin()) continue;
       if (name.equals("Clientes") && App.session.barbero()) continue;
       MenuItem m = new MenuItem(name);
@@ -179,6 +180,11 @@ public final class PanelController {
   }
 
   @FXML
+  private void rolesPermisos() {
+    navigate("Roles y permisos");
+  }
+
+  @FXML
   private void usuarios() {
     navigate("Usuarios");
   }
@@ -222,6 +228,7 @@ public final class PanelController {
         if (b.getText().equals(module)) b.getStyleClass().add("nav-active");
       }
     if (module.equals("Combos")) { contenido.getChildren().add(new CombosPane()); return; }
+    if (module.equals("Roles y permisos")) { contenido.getChildren().add(new RolePermissionsPane()); return; }
     if (module.equals("Atenciones")) { contenido.getChildren().add(new AtencionesCombosPane()); return; }
     if (module.equals("Turnos")) { contenido.getChildren().add(new TurnosPane()); return; }
     if (module.equals("Comisiones")) { contenido.getChildren().add(new ComisionesPane(f,t)); return; }

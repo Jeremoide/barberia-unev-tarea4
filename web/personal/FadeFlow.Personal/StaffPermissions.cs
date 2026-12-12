@@ -1,11 +1,35 @@
 namespace FadeFlow.Personal;
 
+public sealed record StaffRolePolicy(int Level, string Role, string Summary,
+    string Permissions, string Restrictions);
+
 /// <summary>
 /// Central policy for the staff portal. UI navigation and server-side services
 /// must use the same policy so hidden links are never the only access control.
 /// </summary>
 public static class StaffPermissions
 {
+    public static IReadOnlyList<StaffRolePolicy> RoleHierarchy { get; } = Array.AsReadOnly(
+    new StaffRolePolicy[]
+    {
+        new(1, StaffRoles.Administrador,
+            "Autoridad máxima sobre la operación, las cuentas y la configuración global.",
+            "Gestiona agenda, turnos, clientes, servicios, combos, inventario, caja, ventas, comisiones y reportes; crea y administra cuentas y roles, configura precios y comisiones, y consulta la auditoría.",
+            "Las bajas y anulaciones de registros con historial conservan la trazabilidad y quedan auditadas."),
+        new(2, StaffRoles.Encargado,
+            "Responsable de la operación diaria de la barbería.",
+            "Gestiona citas, turnos, clientes, servicios, combos e inventario; supervisa al personal, aprueba descuentos especiales, gestiona cierres de caja y consulta reportes operativos y ventas del día.",
+            "No puede ver ni modificar cuentas de Administrador, cambiar configuraciones de seguridad o arquitectura, ni alterar precios base o comisiones globales."),
+        new(3, StaffRoles.Recepcionista,
+            "Responsable de agenda, recepción de clientes y cobros.",
+            "Gestiona agenda y turnos por llegada, registra y edita clientes, consulta disponibilidad y precios, y cobra servicios, combos y productos.",
+            "No accede a gestión de usuarios, ajustes de inventario ni reportes financieros globales."),
+        new(4, StaffRoles.Barbero,
+            "Acceso de trabajo limitado a sus servicios y resultados personales.",
+            "Consulta su agenda y turnos asignados, inicia y finaliza sus atenciones y revisa su historial y comisiones personales.",
+            "No accede a caja general, precios, inventario, administración de clientes ni a ingresos o comisiones de otros barberos.")
+    });
+
     public static bool CanViewReport(string role, string kind) => kind switch
     {
         "Citas" => StaffRoles.IsKnown(role),
@@ -39,20 +63,11 @@ public static class StaffPermissions
         _ => "Sin rol válido"
     };
 
-    public static (string Summary, string Restriction) HomeScope(string role) => role switch
+    public static (string Summary, string Restriction) HomeScope(string role)
     {
-        StaffRoles.Administrador => (
-            "Acceso a agenda, clientes, usuarios, caja, ventas, combos, inventario, comisiones y configuración financiera.",
-            "Los módulos que aún no están disponibles en el portal se completarán en los siguientes pasos."),
-        StaffRoles.Encargado => (
-            "Operación diaria: agenda, clientes, supervisión de usuarios, caja, ventas, combos, inventario y reportes del día.",
-            "No puede administrar cuentas de Administrador ni cambiar la configuración crítica."),
-        StaffRoles.Recepcionista => (
-            "Agenda, clientes, cobros, caja, ventas y combos; consulta reportes operativos de citas.",
-            "Sin acceso a usuarios, inventario ni reportes financieros globales."),
-        StaffRoles.Barbero => (
-            "Su agenda asignada, registro de atención e historial y comisiones propios.",
-            "Sin acceso a clientes, caja, ventas, inventario, usuarios ni datos de otros barberos."),
-        _ => ("Acceso restringido.", "Solicita al Administrador que revise tu cuenta.")
-    };
+        var policy = RoleHierarchy.FirstOrDefault(x => x.Role == role);
+        return policy is null
+            ? ("Acceso restringido.", "Solicita al Administrador que revise tu cuenta.")
+            : (policy.Summary, policy.Restrictions);
+    }
 }

@@ -68,6 +68,51 @@ public class SecurityTests
         Assert.DoesNotContain("<script>alert(1)", html);
     }
 
+    [Fact]
+    public void RolePermissionsPageShowsTheFourLevelsAndRestrictions()
+    {
+        var html = StaffPages.RolePermissions("/personal");
+
+        Assert.Contains("<base href=\"/personal/\">", html);
+        Assert.Contains("Nivel 1", html);
+        Assert.Contains("Nivel 2", html);
+        Assert.Contains("Nivel 3", html);
+        Assert.Contains("Nivel 4", html);
+        Assert.Contains("Administrador", html);
+        Assert.Contains("Encargado", html);
+        Assert.Contains("Recepcionista", html);
+        Assert.Contains("Barbero", html);
+        Assert.Contains("No puede ver ni modificar cuentas de Administrador", html);
+        Assert.Contains("comisiones personales", html);
+        Assert.DoesNotContain("módulos que aún no están disponibles", html);
+        Assert.Contains("max-width:850px", html);
+    }
+
+    [Fact]
+    public void RoleHierarchyIsOrderedAndMatchesTheFourOfficialRoles()
+    {
+        Assert.Equal([1, 2, 3, 4], StaffPermissions.RoleHierarchy.Select(x => x.Level));
+        Assert.Equal(
+            [StaffRoles.Administrador, StaffRoles.Encargado, StaffRoles.Recepcionista, StaffRoles.Barbero],
+            StaffPermissions.RoleHierarchy.Select(x => x.Role));
+    }
+
+    [Fact]
+    public void UserManagementShowsBarberLinkAndResponsiveActiveToggle()
+    {
+        var page = StaffPages.Users(
+            new UserOptions(
+                [new ScheduleOption(4, StaffRoles.Barbero)],
+                [new StaffUser(8, "Isaac Pérez", "IsaacPerez", "isaac@example.test",
+                    StaffRoles.Barbero, true, true, true)]),
+            "csrf-test", "/personal");
+
+        Assert.Contains("Perfil de barbero: Vinculado", page);
+        Assert.Contains("class=\"check-option\"", page);
+        Assert.Contains("name=\"activo\" checked", page);
+        Assert.Contains("2FA lista", page);
+    }
+
     [Theory]
     [InlineData(StaffRoles.Administrador, true)]
     [InlineData(StaffRoles.Encargado, true)]
@@ -231,6 +276,7 @@ public class SecurityTests
         Assert.Contains("Servicios reservados", html);
         Assert.Contains("Citas por d&#xED;a", html);
         Assert.Contains("href=\"agenda\"", html);
+        Assert.Contains("href=\"permisos\"", html);
         Assert.Contains("href=\"reportes\"", html);
         Assert.Equal(canManageClients, html.Contains("href=\"clientes\""));
         Assert.Equal(canManageUsers, html.Contains("href=\"usuarios\""));

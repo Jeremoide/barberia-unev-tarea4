@@ -100,16 +100,32 @@ permite registrar productos (solo Administrador), proveedores, compras por lote
 y ajustes de existencias para Administrador y Encargado. Los movimientos de stock
 registran usuario, motivo, cantidades antes/después y fecha.
 
+La opción «Roles y permisos» del menú muestra los cuatro niveles y sus límites.
+Usuarios indica si cada cuenta Barbero está vinculada al módulo de personal y si
+su segundo factor está listo. Cuando se cambia el nombre de un usuario Barbero,
+el perfil de empleado asociado también se actualiza.
+
 Configuración permite al Administrador definir el porcentaje de comisión de
 cada barbero activo. El porcentaje nuevo se aplica a cobros futuros; las
 comisiones de pagos anteriores conservan el valor calculado originalmente.
 
 La migración `database/11_inventario_auditoria.sql` agrega la tabla de movimientos
 y debe aplicarse antes de habilitar inventario en una base que aún no la tenga.
-Todavía requieren la aplicación de escritorio la gestión de caja de otros
-usuarios, la edición del catálogo de combos y los demás parámetros globales. Finalizar
-una atención en la web no registra su pago. Las cuentas nuevas deben inscribir su
-segundo factor desde la aplicación de escritorio.
+La caja web opera con la caja del usuario activo; la gestión de cajas de otros
+usuarios, los turnos por orden de llegada, las aprobaciones de descuentos y la
+consulta completa de auditoría siguen disponibles en la aplicación de escritorio.
+Finalizar una atención en la web no registra su pago. Las cuentas nuevas deben
+inscribir su segundo factor desde la aplicación de escritorio.
+
+### Respuesta de despliegue de MyASP
+
+En el ticket 3759283, Soporte confirmó que el plan no ofrece SFTP y recomendó
+Web Deploy para publicar ASP.NET Core. Como alternativas mencionó FTP o FTPS
+explícito si está disponible. También recomendó crear un respaldo antes de
+publicar o contratar su servicio de copias. La respuesta no confirmó el destino
+exacto de Web Deploy para la subaplicación `/personal` ni describió un proceso
+de reversión; antes de publicar se debe verificar que el perfil apunte a esa
+carpeta y guardar una copia recuperable del contenido actual.
 
 ## Instalación en Android
 

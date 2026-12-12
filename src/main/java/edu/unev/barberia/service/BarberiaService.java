@@ -220,7 +220,9 @@ public final class BarberiaService {
                 Store.query(c, "SELECT id,nombre FROM servicios WHERE activo=1 ORDER BY nombre");
             case "roles" -> {
               s.require("ADMINISTRADOR", "ENCARGADO");
-              yield Store.query(c, s.admin() ? "SELECT id,nombre FROM roles ORDER BY id" : "SELECT id,nombre FROM roles WHERE nombre<>'ADMINISTRADOR' ORDER BY id");
+              yield Store.query(c, s.admin()
+                  ? "SELECT id,nombre FROM roles ORDER BY CASE nombre WHEN 'ADMINISTRADOR' THEN 1 WHEN 'ENCARGADO' THEN 2 WHEN 'RECEPCIONISTA' THEN 3 WHEN 'BARBERO' THEN 4 ELSE 5 END,nombre"
+                  : "SELECT id,nombre FROM roles WHERE nombre<>'ADMINISTRADOR' ORDER BY CASE nombre WHEN 'ENCARGADO' THEN 2 WHEN 'RECEPCIONISTA' THEN 3 WHEN 'BARBERO' THEN 4 ELSE 5 END,nombre");
             }
             default -> throw new IllegalArgumentException("Catálogo desconocido.");
           };

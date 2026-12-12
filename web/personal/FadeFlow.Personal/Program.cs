@@ -194,6 +194,11 @@ app.MapGet("/", async (HttpContext c, StaffAuth auth, StaffDashboard dashboard, 
     }
 })
     .RequireAuthorization();
+app.MapGet("/permisos", async (HttpContext c, StaffAuth auth) =>
+{
+    var user = await CurrentStaff(c, auth);
+    return user is null ? Forbidden(c) : Html(StaffPages.RolePermissions(c.Request.PathBase.Value));
+}).RequireAuthorization();
 app.MapGet("/agenda", async (HttpContext c, StaffAuth auth, IAntiforgery anti) =>
 {
     var id = long.Parse(c.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
