@@ -1,3 +1,4 @@
+[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 using System.Security.Claims;
 using System.Globalization;
 using FadeFlow.Personal;
@@ -217,8 +218,8 @@ app.MapGet("/ventas/nueva",async(HttpContext c,StaffAuth auth,StaffSales sales,I
  return Html(StaffPages.SaleForm(await sales.ChoicesAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value));
 }).RequireAuthorization();
 app.MapGet("/reportes",async(HttpContext c,StaffAuth auth,StaffReports reports,IAntiforgery anti)=>{
- var u=await CurrentStaff(c,auth);if(u is null)return Forbidden(c);var kind=c.Request.Query["tipo"].ToString();if(!StaffReports.Allowed(u.Role,kind))kind=u.Role==StaffRoles.Barbero?"Comisiones":"Citas";
- var today=DateOnly.FromDateTime(DateTime.Today);var from=DateOnly.TryParse(c.Request.Query["desde"],out var f)?f:today;var to=DateOnly.TryParse(c.Request.Query["hasta"],out var t)?t:today;ReportData? data=null;string? error=null;
+ var u=await CurrentStaff(c,auth);if(u is null)return Forbidden(c);var kind=c.Request.Query["tipo"].ToString();if(string.IsNullOrWhiteSpace(kind))kind=u.Role==StaffRoles.Barbero?"Comisiones":"Citas";if(!StaffReports.Allowed(u.Role,kind))return Forbidden(c);
+ var today=DateOnly.FromDateTime(PublicReservations.BusinessNow());var from=DateOnly.TryParse(c.Request.Query["desde"],out var f)?f:today;var to=DateOnly.TryParse(c.Request.Query["hasta"],out var t)?t:today;ReportData? data=null;string? error=null;
  try{data=await reports.GetAsync(u,kind,from,to,c.RequestAborted);}catch(ArgumentException e){error=e.Message;}
  return Html(StaffPages.Reports(u,data,anti.GetAndStoreTokens(c).RequestToken!,from.ToString("yyyy-MM-dd"),to.ToString("yyyy-MM-dd"),kind,c.Request.PathBase.Value,error));
 }).RequireAuthorization();

@@ -1,3 +1,4 @@
+[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 using FadeFlow.Personal;
 using MySqlConnector;
 
@@ -76,6 +77,52 @@ public class SecurityTests
     public void AppointmentCreationFollowsRole(string role, bool canCreate)
     {
         Assert.Equal(canCreate, StaffScheduling.CanCreate(role));
+    }
+
+    [Theory]
+    [InlineData(StaffRoles.Administrador, "Citas", true)]
+    [InlineData(StaffRoles.Administrador, "Comisiones", true)]
+    [InlineData(StaffRoles.Administrador, "Ventas", true)]
+    [InlineData(StaffRoles.Administrador, "Caja", true)]
+    [InlineData(StaffRoles.Administrador, "Inventario", true)]
+    [InlineData(StaffRoles.Encargado, "Citas", true)]
+    [InlineData(StaffRoles.Encargado, "Comisiones", false)]
+    [InlineData(StaffRoles.Encargado, "Ventas", true)]
+    [InlineData(StaffRoles.Encargado, "Caja", true)]
+    [InlineData(StaffRoles.Encargado, "Inventario", true)]
+    [InlineData(StaffRoles.Recepcionista, "Citas", true)]
+    [InlineData(StaffRoles.Recepcionista, "Comisiones", false)]
+    [InlineData(StaffRoles.Recepcionista, "Ventas", false)]
+    [InlineData(StaffRoles.Recepcionista, "Caja", false)]
+    [InlineData(StaffRoles.Recepcionista, "Inventario", false)]
+    [InlineData(StaffRoles.Barbero, "Citas", true)]
+    [InlineData(StaffRoles.Barbero, "Comisiones", true)]
+    [InlineData(StaffRoles.Barbero, "Ventas", false)]
+    [InlineData(StaffRoles.Barbero, "Caja", false)]
+    [InlineData(StaffRoles.Barbero, "Inventario", false)]
+    public void ReportsFollowLeastPrivilegeRoleMatrix(string role, string report, bool allowed)
+    {
+        Assert.Equal(allowed, StaffReports.Allowed(role, report));
+    }
+
+    [Theory]
+    [InlineData(StaffRoles.Administrador, true)]
+    [InlineData(StaffRoles.Encargado, false)]
+    [InlineData(StaffRoles.Recepcionista, false)]
+    [InlineData(StaffRoles.Barbero, true)]
+    public void OnlyAdministratorsAndBarbersCanRecordService(string role, bool allowed)
+    {
+        Assert.Equal(allowed, StaffPermissions.CanRecordService(role));
+    }
+
+    [Theory]
+    [InlineData(StaffRoles.Administrador, true)]
+    [InlineData(StaffRoles.Encargado, false)]
+    [InlineData(StaffRoles.Recepcionista, false)]
+    [InlineData(StaffRoles.Barbero, false)]
+    public void OnlyAdministratorCanChangeCriticalSettings(string role, bool allowed)
+    {
+        Assert.Equal(allowed, StaffPermissions.CanChangeCriticalSettings(role));
     }
 
     [Fact]

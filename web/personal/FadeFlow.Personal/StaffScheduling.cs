@@ -1,3 +1,4 @@
+[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 using System.Globalization;
 using MySqlConnector;
 
@@ -219,7 +220,7 @@ public sealed class StaffScheduling(StaffAuth auth)
 
     public async Task ChangeServiceStateAsync(StaffIdentity user, long id, bool complete, CancellationToken ct)
     {
-        if (!StaffRoles.IsKnown(user.Role)) throw new UnauthorizedAccessException();
+        if (!StaffPermissions.CanRecordService(user.Role)) throw new UnauthorizedAccessException();
         if (id <= 0) throw new ArgumentException("Cita inexistente.");
         await using var connection = new MySqlConnection(auth.ConnectionString);
         await connection.OpenAsync(ct);

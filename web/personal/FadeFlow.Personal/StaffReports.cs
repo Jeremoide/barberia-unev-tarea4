@@ -1,13 +1,14 @@
+[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
 using MySqlConnector;
 namespace FadeFlow.Personal;
 public sealed record ReportData(string Name,IReadOnlyList<string> Columns,IReadOnlyList<IReadOnlyList<string>> Rows);
 public sealed class StaffReports(StaffAuth auth)
 {
- public static bool Allowed(string role,string kind)=>kind switch{"Citas"=>StaffRoles.IsKnown(role),"Comisiones"=>StaffRoles.IsKnown(role),"Ventas"=>StaffScheduling.CanCreate(role),"Caja"=>StaffScheduling.CanCreate(role),"Inventario"=>role is StaffRoles.Administrador or StaffRoles.Encargado,_=>false};
+ public static bool Allowed(string role,string kind)=>StaffPermissions.CanViewReport(role,kind);
  public async Task<ReportData> GetAsync(StaffIdentity u,string kind,DateOnly from,DateOnly to,CancellationToken ct)
  {
   if(!Allowed(u.Role,kind))throw new UnauthorizedAccessException(); if(to<from||to.DayNumber-from.DayNumber>366)throw new ArgumentException("Rango inválido; máximo un año.");
-  if(u.Role==StaffRoles.Encargado&&(kind is "Ventas" or "Caja")&&(from!=DateOnly.FromDateTime(DateTime.Today)||to!=from))throw new ArgumentException("El encargado solo consulta ventas y caja del día actual.");
+  if(u.Role==StaffRoles.Encargado&&(kind is "Ventas" or "Caja")&&(from!=DateOnly.FromDateTime(PublicReservations.BusinessNow())||to!=from))throw new ArgumentException("El encargado solo consulta ventas y caja del día actual.");
   var sql=kind switch{
    "Citas"=>"SELECT DATE(c.fecha) dia,c.estado,COUNT(*) cantidad FROM citas c WHERE c.fecha>=@from AND c.fecha<@until "+(u.Role==StaffRoles.Barbero?"AND c.empleado_id=@employee ":"")+"GROUP BY DATE(c.fecha),c.estado ORDER BY dia,c.estado",
    "Ventas"=>"SELECT DATE(fecha) dia,metodo,COUNT(*) ventas,SUM(total) total FROM ventas WHERE estado='EMITIDA' AND fecha>=@from AND fecha<@until GROUP BY DATE(fecha),metodo ORDER BY dia,metodo",
