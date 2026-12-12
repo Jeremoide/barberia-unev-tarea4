@@ -18,6 +18,9 @@ public static class StaffPermissions
     public static bool CanManageInventory(string role) =>
         role is StaffRoles.Administrador or StaffRoles.Encargado;
 
+    public static bool CanManageCatalog(string role) =>
+        role == StaffRoles.Administrador;
+
     public static bool CanChangeCriticalSettings(string role) =>
         role == StaffRoles.Administrador;
 
@@ -36,10 +39,10 @@ public static class StaffPermissions
     public static (string Summary, string Restriction) HomeScope(string role) => role switch
     {
         StaffRoles.Administrador => (
-            "Acceso a agenda, clientes, usuarios, caja, ventas, combos y reportes globales.",
-            "La configuración global y los módulos aún no disponibles en el portal se completarán en los siguientes pasos."),
+            "Acceso a agenda, clientes, usuarios, caja, ventas, combos, inventario, comisiones y configuración financiera.",
+            "Los módulos que aún no están disponibles en el portal se completarán en los siguientes pasos."),
         StaffRoles.Encargado => (
-            "Operación diaria: agenda, clientes, supervisión de usuarios, caja, ventas, combos y reportes del día.",
+            "Operación diaria: agenda, clientes, supervisión de usuarios, caja, ventas, combos, inventario y reportes del día.",
             "No puede administrar cuentas de Administrador ni cambiar la configuración crítica."),
         StaffRoles.Recepcionista => (
             "Agenda, clientes, cobros, caja, ventas y combos; consulta reportes operativos de citas.",

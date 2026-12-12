@@ -124,6 +124,41 @@ public class SecurityTests
         Assert.Equal(allowed, StaffPermissions.CanChangeCriticalSettings(role));
     }
 
+    [Theory]
+    [InlineData(StaffRoles.Administrador, true, true)]
+    [InlineData(StaffRoles.Encargado, true, false)]
+    [InlineData(StaffRoles.Recepcionista, false, false)]
+    [InlineData(StaffRoles.Barbero, false, false)]
+    public void InventoryAndCatalogPermissionsFollowRoleHierarchy(string role, bool inventory, bool catalog)
+    {
+        Assert.Equal(inventory, StaffPermissions.CanManageInventory(role));
+        Assert.Equal(catalog, StaffPermissions.CanManageCatalog(role));
+    }
+
+    [Fact]
+    public void InventoryPageShowsStockOperationsToManagerButHidesProductPricingForm()
+    {
+        var data = new InventoryData([], [], []);
+        var manager = new StaffIdentity(2, "Jafet Rodríguez", "JafetRodriguez", StaffRoles.Encargado, 0);
+        var page = StaffPages.Inventory(data, manager, "token", "/personal");
+
+        Assert.Contains("action=\"inventario/entradas\"", page);
+        Assert.Contains("action=\"inventario/ajustes\"", page);
+        Assert.DoesNotContain("action=\"inventario/productos\"", page);
+        Assert.Contains("<base href=\"/personal/\">", page);
+    }
+
+    [Fact]
+    public void CommissionSettingsAreRenderedAsAdministratorControls()
+    {
+        var page = StaffPages.Settings([new BarberCommissionSetting(10, "Isaac Pérez", "IsaacPerez", 42.5m)], "token", "/personal");
+
+        Assert.Contains("action=\"configuracion/comisiones\"", page);
+        Assert.Contains("IsaacPerez", page);
+        Assert.Contains("value=\"42.5\"", page);
+        Assert.Contains("__RequestVerificationToken", page);
+    }
+
     [Fact]
     public void BarberAgendaShowsOwnServiceActionsWithoutClientDirectory()
     {

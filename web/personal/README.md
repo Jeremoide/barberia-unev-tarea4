@@ -93,16 +93,23 @@ variables de MyASP se definen a nivel del pool y pueden ser leídas por todos lo
 sitios asignados al mismo pool; el proveedor no confirmó aislamiento exclusivo
 para `/personal`.
 
-Esta etapa implementa inicio de sesión, verificación TOTP, sesiones protegidas,
-control de acceso por rol, consulta de agenda, clientes, creación y edición de
-citas pendientes, cancelación antes de iniciar, e inicio/finalización de
-atenciones y cobro de citas completadas con caja previamente abierta. Gestionar
-caja de otros usuarios, inventario y edición del catálogo de combos aún requieren la aplicación de
-escritorio. El portal permite vender combos y la administración de usuarios está
-disponible para Administrador y Encargado, con límites de rol. Finalizar una atención en la web no registra
-un pago.
-La aplicación de escritorio sigue siendo necesaria para esas operaciones y para
-inscribir el segundo factor de cuentas nuevas.
+El portal implementa inicio de sesión, verificación TOTP, sesiones protegidas,
+control de acceso por rol, agenda, clientes, citas, atención, caja propia,
+ventas, venta de combos, inventario y usuarios con límites por rol. Inventario
+permite registrar productos (solo Administrador), proveedores, compras por lote
+y ajustes de existencias para Administrador y Encargado. Los movimientos de stock
+registran usuario, motivo, cantidades antes/después y fecha.
+
+Configuración permite al Administrador definir el porcentaje de comisión de
+cada barbero activo. El porcentaje nuevo se aplica a cobros futuros; las
+comisiones de pagos anteriores conservan el valor calculado originalmente.
+
+La migración `database/11_inventario_auditoria.sql` agrega la tabla de movimientos
+y debe aplicarse antes de habilitar inventario en una base que aún no la tenga.
+Todavía requieren la aplicación de escritorio la gestión de caja de otros
+usuarios, la edición del catálogo de combos y los demás parámetros globales. Finalizar
+una atención en la web no registra su pago. Las cuentas nuevas deben inscribir su
+segundo factor desde la aplicación de escritorio.
 
 ## Instalación en Android
 

@@ -16,6 +16,8 @@ builder.Services.AddSingleton<StaffSales>();
 builder.Services.AddSingleton<StaffReports>();
 builder.Services.AddSingleton<StaffCombos>();
 builder.Services.AddSingleton<StaffUsers>();
+builder.Services.AddSingleton<StaffInventory>();
+builder.Services.AddSingleton<StaffSettings>();
 builder.Services.AddSingleton<StaffDashboard>();
 builder.Services.AddSingleton<PublicReservations>();
 builder.Services.AddAntiforgery(o => o.FormFieldName = "__RequestVerificationToken");
@@ -225,6 +227,45 @@ app.MapGet("/reportes",async(HttpContext c,StaffAuth auth,StaffReports reports,I
 app.MapGet("/combos",async(HttpContext c,StaffAuth auth,StaffCombos combos,IAntiforgery anti)=>{
  var u=await CurrentStaff(c,auth);if(u is null||!StaffScheduling.CanCreate(u.Role))return Forbidden(c);
  return Html(StaffPages.ComboForm(await combos.ChoicesAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,c.Request.Query.ContainsKey("vendido")));
+}).RequireAuthorization();
+app.MapGet("/inventario",async(HttpContext c,StaffAuth auth,StaffInventory inventory,IAntiforgery anti)=>{
+ var u=await CurrentStaff(c,auth);if(u is null||!StaffPermissions.CanManageInventory(u.Role))return Forbidden(c);
+ var message=c.Request.Query.ContainsKey("entrada")?"Entrada de inventario registrada.":c.Request.Query.ContainsKey("ajustado")?"Ajuste aplicado y auditado.":c.Request.Query.ContainsKey("guardado")?"Registro guardado.":null;
+ return Html(StaffPages.Inventory(await inventory.GetAsync(u,c.RequestAborted),u,anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,message));
+}).RequireAuthorization();
+app.MapPost("/inventario/productos",async(HttpContext c,StaffAuth auth,StaffInventory inventory,IAntiforgery anti)=>{
+ if(!await ValidForm(c,anti))return Results.BadRequest();var u=await CurrentStaff(c,auth);if(u is null||!StaffPermissions.CanManageCatalog(u.Role))return Forbidden(c);var f=await c.Request.ReadFormAsync();
+ if(!decimal.TryParse(f["precio"],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var price)||!int.TryParse(f["minimo"],out var minimum))return Results.BadRequest("Datos de producto inválidos.");
+ try{await inventory.SaveProductAsync(u,f["codigo"].ToString(),f["nombre"].ToString(),f["categoria"].ToString(),price,minimum,c.RequestAborted);}catch(ArgumentException e){return Results.Content(StaffPages.Inventory(await inventory.GetAsync(u,c.RequestAborted),u,anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,error:e.Message),"text/html; charset=utf-8",statusCode:400);}
+ return Results.Redirect(Url(c,"/inventario?guardado=1"));
+}).RequireAuthorization();
+app.MapPost("/inventario/proveedores",async(HttpContext c,StaffAuth auth,StaffInventory inventory,IAntiforgery anti)=>{
+ if(!await ValidForm(c,anti))return Results.BadRequest();var u=await CurrentStaff(c,auth);if(u is null||!StaffPermissions.CanManageInventory(u.Role))return Forbidden(c);var f=await c.Request.ReadFormAsync();
+ try{await inventory.SaveSupplierAsync(u,f["nombre"].ToString(),f["telefono"].ToString(),c.RequestAborted);}catch(ArgumentException e){return Results.Content(StaffPages.Inventory(await inventory.GetAsync(u,c.RequestAborted),u,anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,error:e.Message),"text/html; charset=utf-8",statusCode:400);}
+ return Results.Redirect(Url(c,"/inventario?guardado=1"));
+}).RequireAuthorization();
+app.MapPost("/inventario/entradas",async(HttpContext c,StaffAuth auth,StaffInventory inventory,IAntiforgery anti)=>{
+ if(!await ValidForm(c,anti))return Results.BadRequest();var u=await CurrentStaff(c,auth);if(u is null||!StaffPermissions.CanManageInventory(u.Role))return Forbidden(c);var f=await c.Request.ReadFormAsync();
+ if(!long.TryParse(f["proveedor"],out var supplier)||!long.TryParse(f["producto"],out var product)||!DateOnly.TryParse(f["vencimiento"],out var expires)||!decimal.TryParse(f["costo"],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var cost)||!int.TryParse(f["cantidad"],out var quantity))return Results.BadRequest("Datos de entrada inválidos.");
+ try{await inventory.ReceiveAsync(u,supplier,product,f["lote"].ToString(),expires,cost,quantity,c.RequestAborted);}catch(ArgumentException e){return Results.Content(StaffPages.Inventory(await inventory.GetAsync(u,c.RequestAborted),u,anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,error:e.Message),"text/html; charset=utf-8",statusCode:400);}
+ return Results.Redirect(Url(c,"/inventario?entrada=1"));
+}).RequireAuthorization();
+app.MapPost("/inventario/ajustes",async(HttpContext c,StaffAuth auth,StaffInventory inventory,IAntiforgery anti)=>{
+ if(!await ValidForm(c,anti))return Results.BadRequest();var u=await CurrentStaff(c,auth);if(u is null||!StaffPermissions.CanManageInventory(u.Role))return Forbidden(c);var f=await c.Request.ReadFormAsync();
+ if(!long.TryParse(f["lote"],out var lot)||!int.TryParse(f["delta"],out var delta))return Results.BadRequest("Datos de ajuste inválidos.");
+ try{await inventory.AdjustAsync(u,lot,delta,f["motivo"].ToString(),c.RequestAborted);}catch(ArgumentException e){return Results.Content(StaffPages.Inventory(await inventory.GetAsync(u,c.RequestAborted),u,anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,error:e.Message),"text/html; charset=utf-8",statusCode:400);}
+ return Results.Redirect(Url(c,"/inventario?ajustado=1"));
+}).RequireAuthorization();
+app.MapGet("/configuracion",async(HttpContext c,StaffAuth auth,StaffSettings settings,IAntiforgery anti)=>{
+ var u=await CurrentStaff(c,auth);if(u is null||!StaffPermissions.CanChangeCriticalSettings(u.Role))return Forbidden(c);
+ var message=c.Request.Query.ContainsKey("guardado")?"Porcentaje de comisión actualizado.":null;
+ return Html(StaffPages.Settings(await settings.CommissionsAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,message));
+}).RequireAuthorization();
+app.MapPost("/configuracion/comisiones",async(HttpContext c,StaffAuth auth,StaffSettings settings,IAntiforgery anti)=>{
+ if(!await ValidForm(c,anti))return Results.BadRequest();var u=await CurrentStaff(c,auth);if(u is null||!StaffPermissions.CanChangeCriticalSettings(u.Role))return Forbidden(c);var f=await c.Request.ReadFormAsync();
+ if(!long.TryParse(f["empleado"],out var employee)||!decimal.TryParse(f["porcentaje"],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var percentage))return Results.BadRequest("Datos de comisión inválidos.");
+ try{await settings.SaveCommissionAsync(u,employee,percentage,c.RequestAborted);}catch(ArgumentException e){return Results.Content(StaffPages.Settings(await settings.CommissionsAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,error:e.Message),"text/html; charset=utf-8",statusCode:400);}
+ return Results.Redirect(Url(c,"/configuracion?guardado=1"));
 }).RequireAuthorization();
 app.MapGet("/usuarios",async(HttpContext c,StaffAuth auth,StaffUsers users,IAntiforgery anti)=>{var u=await CurrentStaff(c,auth);if(u is null||!StaffUsers.CanManage(u.Role))return Forbidden(c);return Html(StaffPages.Users(await users.ListAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value));}).RequireAuthorization();
 app.MapPost("/usuarios",async(HttpContext c,StaffAuth auth,StaffUsers users,IAntiforgery anti)=>{if(!await ValidForm(c,anti))return Results.BadRequest();var u=await CurrentStaff(c,auth);if(u is null||!StaffUsers.CanManage(u.Role))return Forbidden(c);var f=await c.Request.ReadFormAsync();long.TryParse(f["id"],out var id);long.TryParse(f["rol"],out var role);var x=new UserInput(f["nombre"].ToString(),f["usuario"].ToString(),f["correo"].ToString(),role,f["activo"]=="on",f["password"].ToString());try{await users.SaveAsync(u,id,x,c.RequestAborted);}catch(ArgumentException e){return Results.Content(StaffPages.Users(await users.ListAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,e.Message),"text/html; charset=utf-8",statusCode:400);}catch(UnauthorizedAccessException){return Forbidden(c);}return Results.Redirect(Url(c,"/usuarios?guardado=1"));}).RequireAuthorization();
