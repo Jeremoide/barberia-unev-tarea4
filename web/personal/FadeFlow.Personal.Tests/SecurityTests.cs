@@ -135,6 +135,35 @@ public class SecurityTests
         Assert.Equal(catalog, StaffPermissions.CanManageCatalog(role));
     }
 
+    [Theory]
+    [InlineData(StaffRoles.Administrador, true)]
+    [InlineData(StaffRoles.Encargado, true)]
+    [InlineData(StaffRoles.Recepcionista, false)]
+    [InlineData(StaffRoles.Barbero, false)]
+    public void ComboCatalogPermissionsAreLimitedToManagementRoles(string role, bool allowed)
+    {
+        Assert.Equal(allowed, StaffPermissions.CanManageCombos(role));
+    }
+
+    [Fact]
+    public void ComboCatalogSupportsMultipleProductsAndServicesAndRetainsPastSales()
+    {
+        var data = new ComboCatalogData(
+            [new CatalogItem(1, "Cera", 200m), new CatalogItem(2, "Shampoo", 300m)],
+            [new CatalogItem(3, "Corte", 500m), new CatalogItem(4, "Barba", 300m)],
+            [new CatalogCombo(8, "Combo corte", 700m, true, new Dictionary<long,int>{{1,2},{2,1}}, new Dictionary<long,int>{{3,1},{4,1}})]);
+
+        var page = StaffPages.ComboCatalog(data, "token", "/personal", 8);
+
+        Assert.Contains("name=\"producto_1\"", page);
+        Assert.Contains("name=\"producto_2\"", page);
+        Assert.Contains("name=\"servicio_3\"", page);
+        Assert.Contains("name=\"servicio_4\"", page);
+        Assert.Contains("action=\"combos/catalogo/guardar\"", page);
+        Assert.Contains("action=\"combos/catalogo/8/desactivar\"", page);
+        Assert.Contains("Las ventas existentes", page);
+    }
+
     [Fact]
     public void InventoryPageShowsStockOperationsToManagerButHidesProductPricingForm()
     {
@@ -157,6 +186,15 @@ public class SecurityTests
         Assert.Contains("IsaacPerez", page);
         Assert.Contains("value=\"42.5\"", page);
         Assert.Contains("__RequestVerificationToken", page);
+    }
+
+    [Fact]
+    public void SettingsExposeAuditedBaseServicePrices()
+    {
+        var page = StaffPages.Settings([], "token", "/personal", services: [new ServicePriceSetting(9, "Corte clásico", 450m)]);
+        Assert.Contains("action=\"configuracion/servicios/9\"", page);
+        Assert.Contains("Corte", page);
+        Assert.Contains("value=\"450.00\"", page);
     }
 
     [Fact]

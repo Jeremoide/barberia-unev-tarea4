@@ -15,6 +15,7 @@ builder.Services.AddSingleton<StaffCash>();
 builder.Services.AddSingleton<StaffSales>();
 builder.Services.AddSingleton<StaffReports>();
 builder.Services.AddSingleton<StaffCombos>();
+builder.Services.AddSingleton<StaffComboCatalog>();
 builder.Services.AddSingleton<StaffUsers>();
 builder.Services.AddSingleton<StaffInventory>();
 builder.Services.AddSingleton<StaffSettings>();
@@ -224,9 +225,25 @@ app.MapGet("/reportes",async(HttpContext c,StaffAuth auth,StaffReports reports,I
  try{data=await reports.GetAsync(u,kind,from,to,c.RequestAborted);}catch(ArgumentException e){error=e.Message;}
  return Html(StaffPages.Reports(u,data,anti.GetAndStoreTokens(c).RequestToken!,from.ToString("yyyy-MM-dd"),to.ToString("yyyy-MM-dd"),kind,c.Request.PathBase.Value,error));
 }).RequireAuthorization();
+app.MapGet("/combos/catalogo",async(HttpContext c,StaffAuth auth,StaffComboCatalog catalog,IAntiforgery anti)=>{
+ var u=await CurrentStaff(c,auth);if(u is null||!StaffPermissions.CanManageCombos(u.Role))return Forbidden(c);
+ long.TryParse(c.Request.Query["id"],out var id);var message=c.Request.Query.ContainsKey("guardado")?"Catálogo de combos actualizado.":c.Request.Query.ContainsKey("desactivado")?"Combo desactivado; se conserva el historial de ventas.":null;
+ return Html(StaffPages.ComboCatalog(await catalog.GetAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,id,message));
+}).RequireAuthorization();
+app.MapPost("/combos/catalogo/guardar",async(HttpContext c,StaffAuth auth,StaffComboCatalog catalog,IAntiforgery anti)=>{
+ if(!await ValidForm(c,anti))return Results.BadRequest();var u=await CurrentStaff(c,auth);if(u is null||!StaffPermissions.CanManageCombos(u.Role))return Forbidden(c);var f=await c.Request.ReadFormAsync();
+ if(!long.TryParse(f["id"],out var id)||!decimal.TryParse(f["precio"],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var price))return Results.BadRequest("Datos de combo inválidos.");
+ static List<ComboPart>? ReadParts(IFormCollection form,string prefix){var rows=new List<ComboPart>();foreach(var key in form.Keys.Where(k=>k.StartsWith(prefix+"_",StringComparison.Ordinal))){if(!long.TryParse(key[(prefix.Length+1)..],out var item)||!int.TryParse(form[key],out var qty)||qty is <0 or >100)return null;if(qty>0)rows.Add(new(item,qty));}return rows;}
+ var products=ReadParts(f,"producto");var services=ReadParts(f,"servicio");if(products is null||services is null)return Results.BadRequest("Revisa las cantidades de los componentes.");
+ try{await catalog.SaveAsync(u,id,f["nombre"].ToString(),price,products,services,c.RequestAborted);}catch(ArgumentException e){return Results.Content(StaffPages.ComboCatalog(await catalog.GetAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,id,error:e.Message),"text/html; charset=utf-8",statusCode:400);}
+ return Results.Redirect(Url(c,"/combos/catalogo?guardado=1"));
+}).RequireAuthorization();
+app.MapPost("/combos/catalogo/{id:long}/desactivar",async(long id,HttpContext c,StaffAuth auth,StaffComboCatalog catalog,IAntiforgery anti)=>{
+ if(!await ValidForm(c,anti))return Results.BadRequest();var u=await CurrentStaff(c,auth);if(u is null||!StaffPermissions.CanManageCombos(u.Role))return Forbidden(c);try{await catalog.DeactivateAsync(u,id,c.RequestAborted);}catch(ArgumentException){return Results.BadRequest("No se pudo desactivar el combo.");}return Results.Redirect(Url(c,"/combos/catalogo?desactivado=1"));
+}).RequireAuthorization();
 app.MapGet("/combos",async(HttpContext c,StaffAuth auth,StaffCombos combos,IAntiforgery anti)=>{
  var u=await CurrentStaff(c,auth);if(u is null||!StaffScheduling.CanCreate(u.Role))return Forbidden(c);
- return Html(StaffPages.ComboForm(await combos.ChoicesAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,c.Request.Query.ContainsKey("vendido")));
+ return Html(StaffPages.ComboForm(await combos.ChoicesAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,c.Request.Query.ContainsKey("vendido"),catalogLink:StaffPermissions.CanManageCombos(u.Role)));
 }).RequireAuthorization();
 app.MapGet("/inventario",async(HttpContext c,StaffAuth auth,StaffInventory inventory,IAntiforgery anti)=>{
  var u=await CurrentStaff(c,auth);if(u is null||!StaffPermissions.CanManageInventory(u.Role))return Forbidden(c);
@@ -258,13 +275,19 @@ app.MapPost("/inventario/ajustes",async(HttpContext c,StaffAuth auth,StaffInvent
 }).RequireAuthorization();
 app.MapGet("/configuracion",async(HttpContext c,StaffAuth auth,StaffSettings settings,IAntiforgery anti)=>{
  var u=await CurrentStaff(c,auth);if(u is null||!StaffPermissions.CanChangeCriticalSettings(u.Role))return Forbidden(c);
- var message=c.Request.Query.ContainsKey("guardado")?"Porcentaje de comisión actualizado.":null;
- return Html(StaffPages.Settings(await settings.CommissionsAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,message));
+ var message=c.Request.Query.ContainsKey("guardado")?"Configuración actualizada.":null;
+ return Html(StaffPages.Settings(await settings.CommissionsAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,message,services:await settings.ServicePricesAsync(u,c.RequestAborted)));
+}).RequireAuthorization();
+app.MapPost("/configuracion/servicios/{id:long}",async(long id,HttpContext c,StaffAuth auth,StaffSettings settings,IAntiforgery anti)=>{
+ if(!await ValidForm(c,anti))return Results.BadRequest();var u=await CurrentStaff(c,auth);if(u is null||!StaffPermissions.CanChangeCriticalSettings(u.Role))return Forbidden(c);var f=await c.Request.ReadFormAsync();
+ if(!decimal.TryParse(f["precio"],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var price))return Results.BadRequest("Precio inválido.");
+ try{await settings.SaveServicePriceAsync(u,id,price,c.RequestAborted);}catch(ArgumentException e){return Results.Content(StaffPages.Settings(await settings.CommissionsAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,error:e.Message,services:await settings.ServicePricesAsync(u,c.RequestAborted)),"text/html; charset=utf-8",statusCode:400);}
+ return Results.Redirect(Url(c,"/configuracion?guardado=1"));
 }).RequireAuthorization();
 app.MapPost("/configuracion/comisiones",async(HttpContext c,StaffAuth auth,StaffSettings settings,IAntiforgery anti)=>{
  if(!await ValidForm(c,anti))return Results.BadRequest();var u=await CurrentStaff(c,auth);if(u is null||!StaffPermissions.CanChangeCriticalSettings(u.Role))return Forbidden(c);var f=await c.Request.ReadFormAsync();
  if(!long.TryParse(f["empleado"],out var employee)||!decimal.TryParse(f["porcentaje"],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var percentage))return Results.BadRequest("Datos de comisión inválidos.");
- try{await settings.SaveCommissionAsync(u,employee,percentage,c.RequestAborted);}catch(ArgumentException e){return Results.Content(StaffPages.Settings(await settings.CommissionsAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,error:e.Message),"text/html; charset=utf-8",statusCode:400);}
+ try{await settings.SaveCommissionAsync(u,employee,percentage,c.RequestAborted);}catch(ArgumentException e){return Results.Content(StaffPages.Settings(await settings.CommissionsAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,error:e.Message,services:await settings.ServicePricesAsync(u,c.RequestAborted)),"text/html; charset=utf-8",statusCode:400);}
  return Results.Redirect(Url(c,"/configuracion?guardado=1"));
 }).RequireAuthorization();
 app.MapGet("/usuarios",async(HttpContext c,StaffAuth auth,StaffUsers users,IAntiforgery anti)=>{var u=await CurrentStaff(c,auth);if(u is null||!StaffUsers.CanManage(u.Role))return Forbidden(c);return Html(StaffPages.Users(await users.ListAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value));}).RequireAuthorization();

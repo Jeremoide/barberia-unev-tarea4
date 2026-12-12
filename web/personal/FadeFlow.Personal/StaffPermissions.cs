@@ -21,6 +21,9 @@ public static class StaffPermissions
     public static bool CanManageCatalog(string role) =>
         role == StaffRoles.Administrador;
 
+    public static bool CanManageCombos(string role) =>
+        role is StaffRoles.Administrador or StaffRoles.Encargado;
+
     public static bool CanChangeCriticalSettings(string role) =>
         role == StaffRoles.Administrador;
 
