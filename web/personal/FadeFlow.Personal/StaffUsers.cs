@@ -15,6 +15,11 @@ public sealed class StaffUsers(StaffAuth auth)
     public static bool CanManage(string role) =>
         role is StaffRoles.Administrador or StaffRoles.Encargado;
 
+    public static bool CanManageRole(string actorRole, string targetRole) =>
+        actorRole == StaffRoles.Administrador && StaffRoles.IsKnown(targetRole)
+        || actorRole == StaffRoles.Encargado
+            && (targetRole == StaffRoles.Recepcionista || targetRole == StaffRoles.Barbero);
+
     public async Task<UserOptions> ListAsync(StaffIdentity actor, CancellationToken ct)
     {
         Require(actor);
@@ -30,7 +35,7 @@ public sealed class StaffUsers(StaffAuth auth)
             while (await reader.ReadAsync(ct))
             {
                 var role = reader.GetString("nombre");
-                if (actor.Role != StaffRoles.Encargado || role != StaffRoles.Administrador)
+                if (CanManageRole(actor.Role, role))
                     roles.Add(new(reader.GetInt64("id"), role));
             }
         }
@@ -90,16 +95,17 @@ public sealed class StaffUsers(StaffAuth auth)
 
         if (actor.Role == StaffRoles.Encargado)
         {
-            if (role == StaffRoles.Administrador)
-                throw new UnauthorizedAccessException("El Encargado no puede asignar el rol Administrador.");
+            if (!CanManageRole(actor.Role, role))
+                throw new UnauthorizedAccessException("El Encargado solo puede asignar los roles Recepcionista y Barbero.");
             if (id > 0)
             {
                 await using var command = new MySqlCommand(
                     "SELECT r.nombre FROM usuarios u JOIN roles r ON r.id=u.rol_id WHERE u.id=@id FOR UPDATE",
                     connection, transaction);
                 command.Parameters.AddWithValue("@id", id);
-                if ((string?)await command.ExecuteScalarAsync(ct) == StaffRoles.Administrador)
-                    throw new UnauthorizedAccessException("No puedes modificar una cuenta Administrador.");
+                var targetRole = (string?)await command.ExecuteScalarAsync(ct);
+                if (targetRole is null || !CanManageRole(actor.Role, targetRole))
+                    throw new UnauthorizedAccessException("El Encargado solo puede modificar cuentas Recepcionista y Barbero.");
             }
         }
 

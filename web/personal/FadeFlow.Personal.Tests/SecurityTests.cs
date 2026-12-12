@@ -83,6 +83,7 @@ public class SecurityTests
         Assert.Contains("Recepcionista", html);
         Assert.Contains("Barbero", html);
         Assert.Contains("No puede ver ni modificar cuentas de Administrador", html);
+        Assert.Contains("crear o elevar cuentas al rol Encargado", html);
         Assert.Contains("comisiones personales", html);
         Assert.DoesNotContain("módulos que aún no están disponibles", html);
         Assert.Contains("max-width:850px", html);
@@ -95,6 +96,19 @@ public class SecurityTests
         Assert.Equal(
             [StaffRoles.Administrador, StaffRoles.Encargado, StaffRoles.Recepcionista, StaffRoles.Barbero],
             StaffPermissions.RoleHierarchy.Select(x => x.Role));
+    }
+
+    [Theory]
+    [InlineData(StaffRoles.Administrador, StaffRoles.Administrador, true)]
+    [InlineData(StaffRoles.Administrador, StaffRoles.Encargado, true)]
+    [InlineData(StaffRoles.Encargado, StaffRoles.Recepcionista, true)]
+    [InlineData(StaffRoles.Encargado, StaffRoles.Barbero, true)]
+    [InlineData(StaffRoles.Encargado, StaffRoles.Administrador, false)]
+    [InlineData(StaffRoles.Encargado, StaffRoles.Encargado, false)]
+    [InlineData(StaffRoles.Recepcionista, StaffRoles.Barbero, false)]
+    public void UserManagementCannotGrantEqualOrHigherRole(string actorRole, string targetRole, bool expected)
+    {
+        Assert.Equal(expected, StaffUsers.CanManageRole(actorRole, targetRole));
     }
 
     [Fact]

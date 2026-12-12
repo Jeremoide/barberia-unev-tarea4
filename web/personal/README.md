@@ -103,7 +103,9 @@ registran usuario, motivo, cantidades antes/después y fecha.
 La opción «Roles y permisos» del menú muestra los cuatro niveles y sus límites.
 Usuarios indica si cada cuenta Barbero está vinculada al módulo de personal y si
 su segundo factor está listo. Cuando se cambia el nombre de un usuario Barbero,
-el perfil de empleado asociado también se actualiza.
+el perfil de empleado asociado también se actualiza. El Encargado solo puede
+crear o modificar cuentas Recepcionista y Barbero; la asignación de Encargado
+queda reservada al Administrador.
 
 Configuración permite al Administrador definir el porcentaje de comisión de
 cada barbero activo. El porcentaje nuevo se aplica a cobros futuros; las

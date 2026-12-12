@@ -19,7 +19,7 @@ public static class StaffPermissions
         new(2, StaffRoles.Encargado,
             "Responsable de la operación diaria de la barbería.",
             "Gestiona citas, turnos, clientes, servicios, combos e inventario; supervisa al personal, aprueba descuentos especiales, gestiona cierres de caja y consulta reportes operativos y ventas del día.",
-            "No puede ver ni modificar cuentas de Administrador, cambiar configuraciones de seguridad o arquitectura, ni alterar precios base o comisiones globales."),
+            "No puede ver ni modificar cuentas de Administrador, crear o elevar cuentas al rol Encargado, cambiar configuraciones de seguridad o arquitectura, ni alterar precios base o comisiones globales."),
         new(3, StaffRoles.Recepcionista,
             "Responsable de agenda, recepción de clientes y cobros.",
             "Gestiona agenda y turnos por llegada, registra y edita clientes, consulta disponibilidad y precios, y cobra servicios, combos y productos.",
