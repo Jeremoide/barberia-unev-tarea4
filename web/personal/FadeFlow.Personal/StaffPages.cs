@@ -3,7 +3,7 @@ using System.Text.Encodings.Web;
 
 namespace FadeFlow.Personal;
 
-public static class StaffPages
+public static partial class StaffPages
 {
     private static string E(string value) => HtmlEncoder.Default.Encode(value);
     private const string Css = """
@@ -18,43 +18,30 @@ public static class StaffPages
         .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:1rem}.card{padding:1.2rem;background:#10213b;border:1px solid #385272;border-radius:12px}.card p{color:#b9c8da;margin-bottom:0}
         .dashboard-panel{padding:clamp(1.25rem,3vw,2.25rem)}.dashboard-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;margin-bottom:1.6rem}.dashboard-heading h1{margin:.2rem 0 .5rem}.eyebrow{margin:0;color:#8fb5f4;text-transform:uppercase;font-size:.75rem;font-weight:700;letter-spacing:.12em}.dashboard-heading .exit{float:none}.dashboard-heading .exit button{margin:0}.dashboard-summary{margin-bottom:2rem}.dashboard-summary .card{min-height:112px}.dashboard-summary h2{margin:.1rem 0 .55rem}.dashboard-section{border-top:1px solid #385272;padding-top:1.5rem}.section-heading{margin-bottom:1rem}.section-heading h2{margin:0 0 .35rem}.section-heading p{margin:0;color:#b9c8da}
         .quick-links{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}.quick-link{display:flex;align-items:center;gap:.85rem;min-height:82px;padding:1rem;background:#10213b;border:1px solid #385272;border-radius:12px;color:#eef3fa;text-decoration:none;transition:background .18s,border-color .18s,transform .18s}.quick-link:hover{background:#182f50;border-color:#6591c9;transform:translateY(-2px)}.quick-link:focus-visible{outline:3px solid #8fb5f4;outline-offset:2px}.quick-link-icon{display:grid;place-items:center;flex:0 0 40px;height:40px;border-radius:10px;background:#203c64;color:#a9c8ff;font-weight:800}.quick-link-copy{min-width:0}.quick-link-copy strong{display:block}.quick-link-copy small{display:block;margin-top:.25rem;color:#b9c8da}.quick-link-arrow{margin-left:auto;color:#a9c8ff;font-size:1.25rem}
-        body:has(.workspace)>header{display:none}body:has(.workspace)>main{width:100%;max-width:none;margin:0;padding:0}.workspace{width:100%;max-width:none;margin:0;display:grid;grid-template…2088 tokens truncated…        if (StaffReports.Allowed(user.Role, "Comisiones")) links.Add((user.Role == StaffRoles.Barbero ? "Mis comisiones" : "Comisiones", "reportes?tipo=Comisiones", "▤"));
-        if (StaffUsers.CanManage(user.Role)) links.Add(("Usuarios", "usuarios", "♙"));
-        if (StaffScheduling.CanCreate(user.Role))
-        {
-            links.Add(("Caja", "caja", "▤")); links.Add(("Ventas", "ventas/nueva", "▤")); links.Add(("Combos", "combos", "▤"));
-        }
-        if (StaffPermissions.CanManageInventory(user.Role)) links.Add(("Inventario", "inventario", "▤"));
-        if (StaffPermissions.CanChangeCriticalSettings(user.Role)) links.Add(("Configuración", "configuracion", "⚙"));
-        var sidebar = string.Join("", links.Select((x, i) => $"<a href=\"{E(x.Href)}\"{(i == 0 ? " aria-current=\"page\"" : "")}><span class=\"side-icon\" aria-hidden=\"true\">{E(x.Icon)}</span>{E(x.Title)}</a>"));
-        var kpis = string.Join("", data.Kpis.Select(k => $"<article class=\"kpi\"><span>{E(k.Label)}</span><strong>{k.Value.ToString(k.Currency ? "N2" : "N0", k.Currency ? CultureInfo.GetCultureInfo("es-DO") : CultureInfo.InvariantCulture)}</strong></article>"));
-        string Chart(string title, IReadOnlyList<DashboardPoint> points, string footer)
-        {
-            var max = Math.Max(1, points.Count == 0 ? 1 : points.Max(x => x.Value));
-            var bars = points.Count == 0 ? "<p class=\"muted\">Sin datos para este período.</p>" : string.Join("", points.Select(p => $"<div class=\"bar-item\" title=\"{E(p.Label)}: {p.Value}\"><span>{p.Value}</span><div class=\"bar\" style=\"height:{Math.Max(2, p.Value * 100 / max)}%\"></div><span>{E(p.Label)}</span></div>"));
-            return $"<section class=\"chart\"><h2>{E(title)}</h2><div class=\"bars\" role=\"img\" aria-label=\"{E(title)}\">{bars}</div><p class=\"chart-note\">{E(footer)}</p></section>";
-        }
-        var alerts = string.Join(" <span aria-hidden=\"true\">•</span> ", data.Alerts.Select(a =>
-            $"<span>{E(a.Key)}: {E(a.Value.ToString(a.Key.EndsWith("RD$", StringComparison.Ordinal) ? "N2" : "N0", CultureInfo.GetCultureInfo("es-DO")))}{(a.Key.EndsWith("RD$", StringComparison.Ordinal) ? " RD$" : "")}</span>"));
-        var activityRows = string.Join("", data.Recent.Select(x => $"<tr><td>{E(x.Date.ToString("dd/MM/yyyy HH:mm"))}</td><td>{E(x.Customer)}</td><td>{E(x.Service)}</td><td>{E(x.Status)}</td></tr>"));
-        if (activityRows.Length == 0) activityRows = "<tr><td colspan=\"4\">No hay citas en el período seleccionado.</td></tr>";
-        var actions = new List<string> { $"<a class=\"button-link\" href=\"agenda\">{(user.Role == StaffRoles.Barbero ? "Mi agenda" : "Citas")}</a>" };
-        if (StaffScheduling.CanCreate(user.Role)) actions.AddRange(["<a class=\"button-link\" href=\"citas/nueva\">+ Agendar cita</a>", "<a class=\"button-link\" href=\"ventas/nueva\">Punto de venta</a>", "<a class=\"button-link\" href=\"caja\">Caja</a>"]);
-        var homeScope = StaffPermissions.HomeScope(user.Role);
-        return Layout("Dashboard", $"""
-            <div class="workspace"><aside class="workspace-side"><nav aria-label="Navegación del personal">{sidebar}</nav></aside>
-            <main class="workspace-content"><div class="workspace-top"><strong>FadeFlow</strong><span class="muted">{E(user.Name)} · {E(StaffPermissions.DisplayRole(user.Role))}</span><span class="spacer"></span>
-            <form method="post" action="salir"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}"><button type="submit">Cerrar sesión</button></form>
-            </div><div class="workspace-top"><form method="get" action=""><label>Desde <input type="date" name="desde" value="{from:yyyy-MM-dd}" required></label><label>Hasta <input type="date" name="hasta" value="{to:yyyy-MM-dd}" required></label><button>Actualizar</button></form></div>
-            <div class="workspace-title"><h1>Dashboard</h1><p class="role-caption">{E(scope)} · período {from:dd/MM/yyyy} – {to:dd/MM/yyyy}</p></div>
-            <section class="role-summary" aria-labelledby="role-summary-title"><h2 id="role-summary-title">Permisos de tu rol · {E(StaffPermissions.DisplayRole(user.Role))}</h2><p>{E(homeScope.Summary)}</p><p class="muted">{E(homeScope.Restriction)}</p></section>
-            <section class="kpis" aria-label="Indicadores del período">{kpis}</section><div class="dashboard-actions">{string.Join("", actions)}</div>
-            {(alerts.Length == 0 ? "" : $"<div class=\"alerts\" role=\"status\">{alerts}</div>")}
-            <div class="dashboard-charts">{Chart("Servicios reservados", data.Services, "Reservas por servicio")}{Chart("Citas por día", data.Days, "Conteo diario")}</div>
-            <section class="panel"><h2>Actividad reciente</h2><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Servicio</th><th>Estado</th></tr></thead><tbody>{activityRows}</tbody></table></div></section>
-            </main></div>
-            """, basePath);
-    }
+        body:has(.workspace)>header{display:none}body:has(.workspace)>main{width:100%;max-width:none;margin:0;padding:0}.workspace{width:100%;max-width:none;margin:0;display:grid;grid-template-columns:210px minmax(0,1fr);min-height:100vh}.workspace-side{padding:1rem;background:#111e33;border-right:1px solid #334b6a}.workspace-side nav{position:sticky;top:1rem;display:grid;gap:.35rem}.workspace-side a{display:flex;gap:.7rem;align-items:center;padding:.75rem .85rem;border-radius:9px;text-decoration:none;color:#dce8f6;font-weight:650}.workspace-side a:hover,.workspace-side a[aria-current=page]{background:#19475e;color:#fff}.side-icon{color:#43c6da;font-size:1.1rem}.workspace-content{width:auto;max-width:none;min-width:0;margin:0;padding:1.4rem clamp(1rem,2vw,2rem);overflow:hidden}.workspace-top{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin-bottom:1.25rem}.workspace-top form{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}.workspace-top label{margin:0}.workspace-top input{width:auto;padding:.65rem}.workspace-top .spacer{flex:1}.workspace-title{margin:0 auto 1rem 0}.workspace-title h1{margin:0 0 .3rem}.role-summary{padding:1rem 1.15rem;margin:1rem 0;background:#10213b;border:1px solid #385272;border-left:4px solid #43c6da;border-radius:10px}.role-summary h2{margin:.1rem 0 .5rem}.role-summary p{margin:.35rem 0}.kpis{display:grid;grid-template-columns:repeat(4,minmax(140px,1fr));gap:.8rem;margin-bottom:1rem}.kpi{padding:1rem 1.1rem;background:#1d2a3d;border:1px solid #344a66;border-radius:14px;min-width:0}.kpi span{display:block;color:#dce8f6;font-size:.9rem}.kpi strong{display:block;font-size:1.8rem;margin-top:.45rem;color:#66d8e6}.kpi:nth-child(2) strong{color:#9fb7ff}.kpi:nth-child(3) strong{color:#d0a8ff}.kpi:nth-child(4) strong{color:#ff91b0}.dashboard-actions{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin:1rem 0}.alerts{display:flex;flex-wrap:wrap;gap:.55rem 1rem;color:#ffd38a;margin:1rem 0}.dashboard-charts{display:grid;grid-template-columns:1fr;gap:.8rem}.chart{padding:1rem 1.25rem;background:#1d2a3d;border-radius:14px;min-width:0}.chart h2{text-align:center;margin:.1rem 0 1rem}.bars{display:flex;align-items:end;gap:.55rem;height:155px;overflow-x:auto;border-bottom:1px solid #546983;padding:.2rem .4rem 0}.bar-item{height:100%;min-width:44px;flex:1;display:flex;flex-direction:column;justify-content:end;align-items:center;gap:.35rem;color:#b9c8da;font-size:.72rem}.bar{width:min(100%,34px);min-height:3px;background:#2861ce;border-radius:4px 4px 0 0}.chart-note{color:#b9c8da;text-align:center;font-size:.78rem;margin:.55rem 0 0}.workspace .panel{padding:1.15rem;margin-top:1rem}.workspace .table-wrap{max-width:100%}.role-caption{color:#b9c8da;margin:.2rem 0 0}
+        .table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:580px}th,td{text-align:left;padding:.8rem;border-bottom:1px solid #385272}th{color:#b9c8da}nav{margin-bottom:1.2rem}
+        .actions{display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;margin:1.2rem 0}.actions input{max-width:360px}.button-link{display:inline-block;padding:.8rem 1rem;border-radius:9px;background:#2970e2;color:white;text-decoration:none;font-weight:700}.button-link:hover{background:#3c84f3}.inline-form{display:inline}.inline-form input{width:6rem;padding:.5rem}.inline-form button{padding:.5rem .7rem;white-space:nowrap}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+        .exit{float:right}.exit button{background:#344f72;padding:.6rem .9rem}@media(max-width:850px){.workspace{grid-template-columns:1fr}.workspace-side{padding:.45rem .75rem;border-right:0;border-bottom:1px solid #334b6a}.workspace-side nav{position:static;display:flex;overflow-x:auto;gap:.25rem}.workspace-side a{white-space:nowrap}.workspace-content{padding:1rem}.kpis{grid-template-columns:repeat(2,minmax(130px,1fr))}}@media(max-width:600px){header{flex-direction:row;align-items:center}header span{font-size:.9rem}main{margin:1.25rem auto}.panel{padding:1.3rem}.dashboard-heading{align-items:center}.dashboard-heading h1{font-size:1.5rem}.quick-links{grid-template-columns:1fr}.workspace{min-height:calc(100vh - 58px)}.workspace-content{padding:.8rem}.workspace-top{align-items:stretch}.workspace-top form{width:100%}.workspace-top form label{flex:1}.workspace-top input{width:100%}.kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem}.kpi{padding:.8rem}.kpi strong{font-size:1.4rem}.bars{height:125px}.chart{padding:.8rem}.workspace .panel{padding:.8rem}}
+        """;
+    private static string Layout(string title, string body, string? basePath = null) => $"""
+        <!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#14223b"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="FadeFlow">
+        <meta name="robots" content="noindex,nofollow"><base href="{E((basePath ?? "").TrimEnd('/') + "/")}"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="icons/fadeflow-192.png"><link rel="apple-touch-icon" href="icons/fadeflow-192.png"><title>{E(title)} · FadeFlow</title><style>{Css}</style></head><body><header><strong>FadeFlow</strong><span>Acceso del personal</span></header><main>{body}</main><script>if('serviceWorker' in navigator)navigator.serviceWorker.register(new URL('service-worker.js',document.baseURI),Object.fromEntries([['scope',new URL('.',document.baseURI).pathname]])).catch(Function.prototype);</script></body></html>
+        """;
+    private static string Error(string? message) => message is null ? "" : $"<p class=\"notice\" role=\"alert\">{E(message)}</p>";
+
+    public static string Login(string token, string? message = null, string? basePath = null) => Layout("Iniciar sesión", $"""
+        <section class="panel auth"><h1>Iniciar sesión</h1><p class="muted">Utiliza tu cuenta de FadeFlow.</p>{Error(message)}
+        <form method="post" action="entrar"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}">
+        <label for="usuario">Usuario</label><input id="usuario" name="usuario" autocomplete="username" maxlength="30" required>
+        <label for="password">Contraseña</label><input id="password" type="password" name="password" autocomplete="current-password" required>
+        <button type="submit">Continuar</button></form><p><a href="instalar.html">Instalar FadeFlow en Android</a></p></section>
+        """, basePath);
+    public static string Verify(string token, string? message = null, string? basePath = null) => Layout("Verificar acceso", $"""
+        <section class="panel auth"><h1>Verificar acceso</h1><p class="muted">Escribe el código de seis dígitos de tu aplicación de autenticación.</p>{Error(message)}
+        <form method="post" action="verificar"><input type="hidden" name="__RequestVerificationToken" value="{E(token)}">
+        <label for="codigo">Código</label><input id="codigo" name="codigo" inputmode="numeric" pattern="[0-9][0-9][0-9][0-9][0-9][0-9]" maxlength="6" autocomplete="one-time-code" required>
+        <button type="submit">Entrar</button></form><p><a href="entrar">Volver al inicio</a></p></section>
+        """, basePath);
     public static string SaleForm(SaleData data,string token,string? basePath=null,string? error=null,bool sold=false)
     {
         var clients=string.Join("",data.Clients.Select(x=>$"<option value=\"{x.Id}\">{E(x.Name)}</option>"));
@@ -213,54 +200,6 @@ public static class StaffPages
             <label for="telefono">Teléfono</label><input id="telefono" name="telefono" type="tel" value="{E(input.Phone)}" maxlength="30" required>
             <label for="correo">Correo (opcional)</label><input id="correo" name="correo" type="email" value="{E(input.Email)}" maxlength="254">
             <button type="submit">Guardar cliente</button></form></section>
-            """, basePath);
-    }
-    public static string PublicReservationForm(PublicReservationChoices choices, PublicReservationInput input,
-        string token, string? basePath = null, bool registered = false, string? error = null)
-    {
-        var barbers = string.Join("", choices.Barbers.Select(x =>
-            $"<option value=\"{x.Id}\"{(x.Id == input.EmployeeId ? " selected" : "")}>{E(x.Name)}</option>"));
-        var services = string.Join("", choices.Services.Select(x =>
-            $"<option value=\"{x.Id}\"{(x.Id == input.ServiceId ? " selected" : "")}>{E(x.Name)}</option>"));
-        var now = PublicReservations.BusinessNow();
-        var min = now.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture);
-        var max = now.Date.AddDays(7).AddMinutes(-1).ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture);
-        var message = registered
-            ? "Tu cita está confirmada y aparecerá en las agendas de recepción y del barbero que elegiste."
-            : "Elige un servicio, barbero y horario dentro de los próximos siete días. Confirmaremos la cita automáticamente si el horario está disponible.";
-        var optionsWarning = choices.Barbers.Count == 0 || choices.Services.Count == 0
-            ? "Por ahora no hay barberos o servicios disponibles para reservar. Contacta directamente a la barbería."
-            : "";
-        return Layout("Reservar una cita", $"""
-            <section class="panel auth"><h1>Reserva tu cita</h1>
-            <p class="notice" role="status">{E(message)}</p>{Error(error)}{(optionsWarning == "" ? "" : Error(optionsWarning))}
-            <form method="post" action="reservar">
-            <input type="hidden" name="__RequestVerificationToken" value="{E(token)}">
-            <input type="hidden" name="referencia" value="{E(input.Reference)}">
-            <div aria-hidden="true" style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden">
-            <label for="sitio_web">Deja este campo vacío</label><input id="sitio_web" name="sitio_web" tabindex="-1" autocomplete="off"></div>
-            <label for="nombre">Nombre</label><input id="nombre" name="nombre" maxlength="150" autocomplete="name" value="{E(input.Name)}" required>
-            <label for="telefono">Teléfono</label><input id="telefono" name="telefono" type="tel" maxlength="30" autocomplete="tel" value="{E(input.Phone)}" required>
-            <label for="correo">Correo (opcional)</label><input id="correo" name="correo" type="email" maxlength="254" autocomplete="email" value="{E(input.Email)}">
-            <label for="servicio">Servicio</label><select id="servicio" name="servicio" required><option value="">Selecciona un servicio</option>{services}</select>
-            <label for="barbero">Barbero</label><select id="barbero" name="barbero" required><option value="">Selecciona un barbero</option>{barbers}</select>
-            <label for="fecha">Fecha y hora</label><input id="fecha" name="fecha" type="datetime-local" min="{min}" max="{max}" value="{E(input.Date)}" required>
-            <button type="submit">Confirmar cita</button></form>
-            <p class="muted">Al confirmar, la cita queda registrada inmediatamente en la agenda de recepción y del barbero seleccionado. Si el horario se ocupa antes de guardar, podrás elegir otro.</p>
-            </section>
-            """, basePath);
-    }
-    public static string PublicReservationConfirmed(PublicReservationReceipt receipt, string? basePath = null)
-    {
-        var date = receipt.Date.ToString("dddd, d 'de' MMMM 'de' yyyy", CultureInfo.GetCultureInfo("es-DO"));
-        var time = receipt.Date.ToString("HH:mm", CultureInfo.InvariantCulture);
-        return Layout("Cita confirmada", $"""
-            <section class="panel auth"><h1>¡Tu cita está confirmada!</h1>
-            <p class="notice" role="status">La cita quedó guardada. Recepción y el barbero ya pueden verla en sus agendas.</p>
-            <div class="card"><h2>Detalles de la cita</h2><p><strong>Servicio:</strong> {E(receipt.Service)}</p>
-            <p><strong>Barbero:</strong> {E(receipt.Barber)}</p><p><strong>Fecha:</strong> {E(date)}</p>
-            <p><strong>Hora:</strong> {E(time)}</p></div>
-            <p><a class="button-link" href="reservar">Reservar otra cita</a></p></section>
             """, basePath);
     }
     public static string Unavailable(string? basePath = null) => Layout("Servicio no disponible",
