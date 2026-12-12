@@ -9,14 +9,11 @@ reportes/
 config/*.properties
 .secrets/
 
-# Distribución DevOps y configuración privada de la demostración
-.demo/
+# Distribuciones privadas y entornos locales de validación
+/.*/
 .env
 .env.*
-config.demo.properties
 dist/
-
-.demo*/
 config.*.properties
 !config.example.properties
 backups/
