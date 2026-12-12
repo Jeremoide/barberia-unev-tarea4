@@ -1,436 +1,1 @@
-[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
-using System.Security.Claims;
-using System.Globalization;
-using FadeFlow.Personal;
-using Microsoft.AspNetCore.Antiforgery;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.RateLimiting;
-
-var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddSingleton<StaffAuth>();
-builder.Services.AddSingleton<StaffClients>();
-builder.Services.AddSingleton<StaffScheduling>();
-builder.Services.AddSingleton<StaffCash>();
-builder.Services.AddSingleton<StaffSales>();
-builder.Services.AddSingleton<StaffReports>();
-builder.Services.AddSingleton<StaffCombos>();
-builder.Services.AddSingleton<StaffUsers>();
-builder.Services.AddSingleton<StaffDashboard>();
-builder.Services.AddSingleton<PublicReservations>();
-builder.Services.AddAntiforgery(o => o.FormFieldName = "__RequestVerificationToken");
-builder.Services.AddRateLimiter(o =>
-{
-    o.RejectionStatusCode = 429;
-    o.AddPolicy("login", context => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
-        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
-        { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
-    o.AddPolicy("public-booking", context => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
-        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
-        { PermitLimit = 5, Window = TimeSpan.FromMinutes(15), QueueLimit = 0 }));
-});
-var keyPath = Environment.GetEnvironmentVariable("FADEFLOW_DATA_PROTECTION_PATH");
-if (!builder.Environment.IsDevelopment() && string.IsNullOrWhiteSpace(keyPath))
-    throw new InvalidOperationException("Falta la ruta privada de protecciÃ³n de sesiones.");
-if (!string.IsNullOrWhiteSpace(keyPath))
-{
-    Directory.CreateDirectory(keyPath);
-    var protection = builder.Services.AddDataProtection().SetApplicationName("FadeFlow.Personal")
-        .PersistKeysToFileSystem(new DirectoryInfo(keyPath));
-    if (!builder.Environment.IsDevelopment())
-    {
-        if (!OperatingSystem.IsWindows())
-            throw new InvalidOperationException("Este despliegue requiere protecciÃ³n explÃ­cita de las claves de sesiÃ³n.");
-        protection.ProtectKeysWithDpapi();
-    }
-}
-builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
-{
-    o.Cookie.Name = "FadeFlow.Personal";
-    o.Cookie.HttpOnly = true;
-    o.Cookie.SameSite = SameSiteMode.Strict;
-    o.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
-    o.ExpireTimeSpan = TimeSpan.FromMinutes(30);
-    o.SlidingExpiration = false;
-    o.LoginPath = "/entrar";
-    o.AccessDeniedPath = "/denegado";
-    o.Events.OnValidatePrincipal = async context =>
-    {
-        if (!long.TryParse(context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier), out var id))
-        { context.RejectPrincipal(); return; }
-        try
-        {
-            var user = await context.HttpContext.RequestServices.GetRequiredService<StaffAuth>()
-                .CurrentAsync(id, context.HttpContext.RequestAborted);
-            if (user is null || user.Role != context.Principal?.FindFirstValue(ClaimTypes.Role)
-                || user.EmployeeId.ToString() != context.Principal?.FindFirstValue("employee"))
-                context.RejectPrincipal();
-        }
-        catch { context.RejectPrincipal(); }
-    };
-});
-builder.Services.AddAuthorization();
-var app = builder.Build();
-_ = app.Services.GetRequiredService<StaffAuth>(); // La aplicaciÃ³n falla cerrada si faltan secretos o TLS.
-if (app.Environment.IsDevelopment() && Environment.GetEnvironmentVariable("FADEFLOW_PATH_BASE") is { Length: > 0 } localBase)
-    app.UsePathBase(localBase);
-if (!app.Environment.IsDevelopment()) { app.UseHsts(); app.UseHttpsRedirection(); }
-app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = context =>
-{
-    var name = context.File.Name;
-    context.Context.Response.Headers.CacheControl = name.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
-        ? "public,max-age=31536000,immutable" : "no-cache";
-} });
-app.Use(async (context, next) =>
-{
-    context.Response.OnStarting(() =>
-    {
-        if (!context.Response.Headers.ContainsKey("Cache-Control"))
-            context.Response.Headers.CacheControl = "no-store";
-        return Task.CompletedTask;
-    });
-    await next();
-});
-app.UseExceptionHandler(handler => handler.Run(async context =>
-{
-    context.Response.StatusCode = 503;
-    context.Response.ContentType = "text/html; charset=utf-8";
-    await context.Response.WriteAsync(StaffPages.Unavailable(context.Request.PathBase.Value));
-}));
-app.UseRateLimiter();
-app.UseAuthentication();
-app.UseAuthorization();
-
-app.MapGet("/reservar", async (HttpContext c, PublicReservations reservations, IAntiforgery anti) =>
-{
-    var choices = await reservations.ChoicesAsync(c.RequestAborted);
-    var token = anti.GetAndStoreTokens(c).RequestToken!;
-    return Html(StaffPages.PublicReservationForm(choices,
-        new("", "", "", 0, 0, "", Guid.NewGuid().ToString("D")), token,
-        c.Request.PathBase.Value));
-});
-app.MapPost("/reservar", async (HttpContext c, PublicReservations reservations, IAntiforgery anti) =>
-{
-    if (!await ValidForm(c, anti)) return Results.BadRequest();
-    var form = await c.Request.ReadFormAsync();
-    if (!string.IsNullOrWhiteSpace(form["sitio_web"]))
-        return Results.Redirect(Url(c, "/reservar"));
-    var input = new PublicReservationInput(form["nombre"].ToString(), form["telefono"].ToString(),
-        form["correo"].ToString(), ParseId(form["barbero"].ToString()), ParseId(form["servicio"].ToString()),
-        form["fecha"].ToString(), form["referencia"].ToString());
-    try
-    {
-        var appointmentId = await reservations.CreateAsync(input, c.RequestAborted);
-        var receipt = await reservations.ReceiptAsync(appointmentId, c.RequestAborted);
-        if (receipt is null)
-            return Results.Content("La cita quedÃ³ guardada, pero no se pudieron cargar sus detalles. Contacta a recepciÃ³n.",
-                "text/plain; charset=utf-8", statusCode: 500);
-        return Html(StaffPages.PublicReservationConfirmed(receipt, c.Request.PathBase.Value));
-    }
-    catch (ArgumentException error)
-    {
-        var choices = await reservations.ChoicesAsync(c.RequestAborted);
-        return Results.Content(StaffPages.PublicReservationForm(choices, input,
-            anti.GetAndStoreTokens(c).RequestToken!, c.Request.PathBase.Value, error: error.Message),
-            "text/html; charset=utf-8", statusCode: 400);
-    }
-}).RequireRateLimiting("public-booking");
-
-app.MapGet("/entrar", (HttpContext c, IAntiforgery anti) =>
-    Html(StaffPages.Login(anti.GetAndStoreTokens(c).RequestToken!, basePath: c.Request.PathBase.Value)));
-app.MapPost("/entrar", async (HttpContext c, StaffAuth auth, IAntiforgery anti) =>
-{
-    if (!await ValidForm(c, anti)) return Results.BadRequest();
-    var form = await c.Request.ReadFormAsync();
-    var result = await auth.BeginAsync(form["usuario"].ToString(), form["password"].ToString(), c.RequestAborted);
-    if (result.Status == BeginStatus.Invalid)
-        return Html(StaffPages.Login(anti.GetAndStoreTokens(c).RequestToken!, "Credenciales invÃ¡lidas o cuenta no disponible.", c.Request.PathBase.Value));
-    if (result.Status == BeginStatus.EnrollmentRequired)
-        return Html(StaffPages.Login(anti.GetAndStoreTokens(c).RequestToken!, "Configure primero el segundo factor en FadeFlow de escritorio.", c.Request.PathBase.Value));
-    c.Response.Cookies.Append("FadeFlow.Pending", result.Token!, new CookieOptions
-    { HttpOnly = true, Secure = !app.Environment.IsDevelopment(), SameSite = SameSiteMode.Strict,
-      MaxAge = TimeSpan.FromMinutes(5), Path = c.Request.PathBase.HasValue ? c.Request.PathBase.Value : "/" });
-    return Results.Redirect(Url(c, "/verificar"));
-}).RequireRateLimiting("login");
-app.MapGet("/verificar", (HttpContext c, IAntiforgery anti) =>
-    Html(StaffPages.Verify(anti.GetAndStoreTokens(c).RequestToken!, basePath: c.Request.PathBase.Value)));
-app.MapPost("/verificar", async (HttpContext c, StaffAuth auth, IAntiforgery anti) =>
-{
-    if (!await ValidForm(c, anti)) return Results.BadRequest();
-    var form = await c.Request.ReadFormAsync();
-    var user = await auth.VerifyAsync(c.Request.Cookies["FadeFlow.Pending"], form["codigo"].ToString(), c.RequestAborted);
-    if (user is null)
-        return Html(StaffPages.Verify(anti.GetAndStoreTokens(c).RequestToken!, "CÃ³digo invÃ¡lido o verificaciÃ³n vencida.", c.Request.PathBase.Value));
-    c.Response.Cookies.Delete("FadeFlow.Pending", new CookieOptions
-    { Path = c.Request.PathBase.HasValue ? c.Request.PathBase.Value : "/" });
-    var claims = new[] { new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
-        new Claim(ClaimTypes.Name, user.Name), new Claim(ClaimTypes.Role, user.Role),
-        new Claim("employee", user.EmployeeId.ToString()) };
-    await c.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme,
-        new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme)),
-        new AuthenticationProperties { IsPersistent = false, ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(30) });
-    return Results.Redirect(Url(c, "/"));
-}).RequireRateLimiting("login");
-app.MapGet("/", async (HttpContext c, StaffAuth auth, StaffDashboard dashboard, IAntiforgery anti) =>
-{
-    var user = await CurrentStaff(c, auth);
-    if (user is null) return Forbidden(c);
-    var today = DateOnly.FromDateTime(PublicReservations.BusinessNow());
-    var from = DateOnly.TryParse(c.Request.Query["desde"], out var parsedFrom) ? parsedFrom : today.AddDays(-6);
-    var to = DateOnly.TryParse(c.Request.Query["hasta"], out var parsedTo) ? parsedTo : today;
-    try
-    {
-        var data = await dashboard.GetAsync(user, from, to, c.RequestAborted);
-        return Html(StaffPages.Home(user, data, anti.GetAndStoreTokens(c).RequestToken!, from, to, c.Request.PathBase.Value));
-    }
-    catch (ArgumentException error)
-    {
-        return Results.BadRequest(error.Message);
-    }
-})
-    .RequireAuthorization();
-app.MapGet("/agenda", async (HttpContext c, StaffAuth auth, IAntiforgery anti) =>
-{
-    var id = long.Parse(c.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-    var user = await auth.CurrentAsync(id, c.RequestAborted);
-    if (user is null) return Forbidden(c);
-    var appointments = await auth.AppointmentsAsync(user, c.RequestAborted);
-    string? notice = c.Request.Query.ContainsKey("creada") ? "Cita registrada."
-        : c.Request.Query.ContainsKey("actualizada") ? "Cita actualizada."
-        : c.Request.Query.ContainsKey("cancelada") ? "Cita cancelada."
-        : c.Request.Query.ContainsKey("cobrada") ? "Cobro registrado; factura, caja y comisiÃ³n actualizadas." : null;
-    return Html(StaffPages.Agenda(user, appointments, anti.GetAndStoreTokens(c).RequestToken!,
-        c.Request.PathBase.Value, notice));
-}).RequireAuthorization();
-app.MapGet("/caja", async (HttpContext c, StaffAuth auth, StaffCash cash, IAntiforgery anti) =>
-{
-    var user = await CurrentStaff(c, auth);
-    if (user is null || !StaffScheduling.CanCreate(user.Role)) return Forbidden(c);
-    var state = await cash.CurrentAsync(user, c.RequestAborted);
-    var message = c.Request.Query.ContainsKey("abierta") ? "Caja abierta." : c.Request.Query.ContainsKey("cerrada") ? "Caja cerrada correctamente." : null;
-    return Html(StaffPages.Cash(user, state, anti.GetAndStoreTokens(c).RequestToken!, c.Request.PathBase.Value, message));
-}).RequireAuthorization();
-app.MapGet("/ventas/nueva",async(HttpContext c,StaffAuth auth,StaffSales sales,IAntiforgery anti)=>{
- var u=await CurrentStaff(c,auth);if(u is null||!StaffScheduling.CanCreate(u.Role))return Forbidden(c);
- return Html(StaffPages.SaleForm(await sales.ChoicesAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value));
-}).RequireAuthorization();
-app.MapGet("/reportes",async(HttpContext c,StaffAuth auth,StaffReports reports,IAntiforgery anti)=>{
- var u=await CurrentStaff(c,auth);if(u is null)return Forbidden(c);var kind=c.Request.Query["tipo"].ToString();if(string.IsNullOrWhiteSpace(kind))kind=u.Role==StaffRoles.Barbero?"Comisiones":"Citas";if(!StaffReports.Allowed(u.Role,kind))return Forbidden(c);
- var today=DateOnly.FromDateTime(PublicReservations.BusinessNow());var from=DateOnly.TryParse(c.Request.Query["desde"],out var f)?f:today;var to=DateOnly.TryParse(c.Request.Query["hasta"],out var t)?t:today;ReportData? data=null;string? error=null;
- try{data=await reports.GetAsync(u,kind,from,to,c.RequestAborted);}catch(ArgumentException e){error=e.Message;}
- return Html(StaffPages.Reports(u,data,anti.GetAndStoreTokens(c).RequestToken!,from.ToString("yyyy-MM-dd"),to.ToString("yyyy-MM-dd"),kind,c.Request.PathBase.Value,error));
-}).RequireAuthorization();
-app.MapGet("/combos",async(HttpContext c,StaffAuth auth,StaffCombos combos,IAntiforgery anti)=>{
- var u=await CurrentStaff(c,auth);if(u is null||!StaffScheduling.CanCreate(u.Role))return Forbidden(c);
- return Html(StaffPages.ComboForm(await combos.ChoicesAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,c.Request.Query.ContainsKey("vendido")));
-}).RequireAuthorization();
-app.MapGet("/usuarios",async(HttpContext c,StaffAuth auth,StaffUsers users,IAntiforgery anti)=>{var u=await CurrentStaff(c,auth);if(u is null||!StaffUsers.CanManage(u.Role))return Forbidden(c);return Html(StaffPages.Users(await users.ListAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value));}).RequireAuthorization();
-app.MapPost("/usuarios",async(HttpContext c,StaffAuth auth,StaffUsers users,IAntiforgery anti)=>{if(!await ValidForm(c,anti))return Results.BadRequest();var u=await CurrentStaff(c,auth);if(u is null||!StaffUsers.CanManage(u.Role))return Forbidden(c);var f=await c.Request.ReadFormAsync();long.TryParse(f["id"],out var id);long.TryParse(f["rol"],out var role);var x=new UserInput(f["nombre"].ToString(),f["usuario"].ToString(),f["correo"].ToString(),role,f["activo"]=="on",f["password"].ToString());try{await users.SaveAsync(u,id,x,c.RequestAborted);}catch(ArgumentException e){return Results.Content(StaffPages.Users(await users.ListAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,e.Message),"text/html; charset=utf-8",statusCode:400);}catch(UnauthorizedAccessException){return Forbidden(c);}return Results.Redirect(Url(c,"/usuarios?guardado=1"));}).RequireAuthorization();
-app.MapPost("/combos",async(HttpContext c,StaffAuth auth,StaffCombos combos,IAntiforgery anti)=>{
- if(!await ValidForm(c,anti))return Results.BadRequest();var u=await CurrentStaff(c,auth);if(u is null||!StaffScheduling.CanCreate(u.Role))return Forbidden(c);var f=await c.Request.ReadFormAsync();
- if(!long.TryParse(f["combo"],out var combo)||!long.TryParse(f["cliente"],out var client)||!long.TryParse(f["barbero"],out var barber)||!decimal.TryParse(f["recibido"],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var received))return Results.BadRequest("Datos invÃ¡lidos.");
- try{await combos.SellAsync(u,combo,client,barber,f["metodo"].ToString(),received,c.RequestAborted);}catch(ArgumentException e){return Results.Content(StaffPages.ComboForm(await combos.ChoicesAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,error:e.Message),"text/html; charset=utf-8",statusCode:400);}
- return Results.Redirect(Url(c,"/combos?vendido=1"));
-}).RequireAuthorization();
-app.MapPost("/ventas/nueva",async(HttpContext c,StaffAuth auth,StaffSales sales,IAntiforgery anti)=>{
- if(!await ValidForm(c,anti))return Results.BadRequest();var u=await CurrentStaff(c,auth);if(u is null||!StaffScheduling.CanCreate(u.Role))return Forbidden(c);
- var f=await c.Request.ReadFormAsync();var lines=new List<SaleLine>();foreach(var key in f.Keys.Where(k=>k.StartsWith("producto_"))){if(long.TryParse(key[9..],out var product)&&int.TryParse(f[key].ToString(),out var qty)&&qty>0)lines.Add(new(product,qty));}
- if(!long.TryParse(f["cliente"],out var client)||!decimal.TryParse(f["recibido"],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var received))return Results.BadRequest("Datos de venta invÃ¡lidos.");
- try{await sales.SellAsync(u,client,lines,f["metodo"].ToString(),received,c.RequestAborted);}catch(ArgumentException e){return Results.Content(StaffPages.SaleForm(await sales.ChoicesAsync(u,c.RequestAborted),anti.GetAndStoreTokens(c).RequestToken!,c.Request.PathBase.Value,e.Message),"text/html; charset=utf-8",statusCode:400);}
- return Results.Redirect(Url(c,"/ventas/nueva?vendida=1"));
-}).RequireAuthorization();
-app.MapPost("/caja/{accion}", async (string accion, HttpContext c, StaffAuth auth, StaffCash cash, IAntiforgery anti) =>
-{
-    if (!await ValidForm(c, anti)) return Results.BadRequest();
-    var user = await CurrentStaff(c, auth);
-    if (user is null || !StaffScheduling.CanCreate(user.Role)) return Forbidden(c);
-    var form = await c.Request.ReadFormAsync();
-    if (!decimal.TryParse(form["monto"].ToString(), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var amount))
-        return Results.BadRequest("Monto invÃ¡lido.");
-    try
-    {
-        if (accion == "abrir") await cash.OpenAsync(user, amount, c.RequestAborted);
-        else if (accion == "cerrar") await cash.CloseAsync(user, amount, c.RequestAborted);
-        else return Results.NotFound();
-    }
-    catch (UnauthorizedAccessException) { return Forbidden(c); }
-    catch (ArgumentException e) { return Results.Content(StaffPages.Cash(user, await cash.CurrentAsync(user, c.RequestAborted), anti.GetAndStoreTokens(c).RequestToken!, c.Request.PathBase.Value, error:e.Message), "text/html; charset=utf-8", statusCode:400); }
-    return Results.Redirect(Url(c, accion == "abrir" ? "/caja?abierta=1" : "/caja?cerrada=1"));
-}).RequireAuthorization();
-app.MapGet("/citas/nueva", async (HttpContext c, StaffAuth auth, StaffScheduling scheduling, IAntiforgery anti) =>
-{
-    var user = await CurrentStaff(c, auth);
-    if (user is null || !StaffScheduling.CanCreate(user.Role)) return Forbidden(c);
-    var choices = await scheduling.ChoicesAsync(user, c.RequestAborted);
-    return Html(StaffPages.AppointmentForm(choices, new(0, 0, 0, ""),
-        anti.GetAndStoreTokens(c).RequestToken!, basePath: c.Request.PathBase.Value));
-}).RequireAuthorization();
-app.MapPost("/citas/nueva", async (HttpContext c, StaffAuth auth, StaffScheduling scheduling, IAntiforgery anti) =>
-{
-    if (!await ValidForm(c, anti)) return Results.BadRequest();
-    var user = await CurrentStaff(c, auth);
-    if (user is null || !StaffScheduling.CanCreate(user.Role)) return Forbidden(c);
-    var form = await c.Request.ReadFormAsync();
-    var input = new AppointmentInput(ParseId(form["cliente"].ToString()), ParseId(form["barbero"].ToString()),
-        ParseId(form["servicio"].ToString()), form["fecha"].ToString());
-    try { await scheduling.CreateAsync(user, input, c.RequestAborted); }
-    catch (ArgumentException error)
-    {
-        var choices = await scheduling.ChoicesAsync(user, c.RequestAborted);
-        return Results.Content(StaffPages.AppointmentForm(choices, input,
-            anti.GetAndStoreTokens(c).RequestToken!, error.Message, basePath: c.Request.PathBase.Value),
-            "text/html; charset=utf-8", statusCode: 400);
-    }
-    return Results.Redirect(Url(c, "/agenda?creada=1"));
-}).RequireAuthorization();
-app.MapGet("/citas/{id:long}/editar", async (long id, HttpContext c, StaffAuth auth,
-    StaffScheduling scheduling, IAntiforgery anti) =>
-{
-    var user = await CurrentStaff(c, auth);
-    if (user is null || !StaffScheduling.CanCreate(user.Role)) return Forbidden(c);
-    var appointment = await scheduling.FindForEditAsync(user, id, c.RequestAborted);
-    if (appointment is null) return Results.NotFound();
-    var choices = await scheduling.ChoicesAsync(user, c.RequestAborted);
-    var input = new AppointmentInput(appointment.ClientId, appointment.EmployeeId,
-        appointment.ServiceId, appointment.Date);
-    return Html(StaffPages.AppointmentForm(choices, input,
-        anti.GetAndStoreTokens(c).RequestToken!, appointmentId: id, basePath: c.Request.PathBase.Value));
-}).RequireAuthorization();
-app.MapPost("/citas/{id:long}/editar", async (long id, HttpContext c, StaffAuth auth,
-    StaffScheduling scheduling, IAntiforgery anti) =>
-{
-    if (!await ValidForm(c, anti)) return Results.BadRequest();
-    var user = await CurrentStaff(c, auth);
-    if (user is null || !StaffScheduling.CanCreate(user.Role)) return Forbidden(c);
-    var form = await c.Request.ReadFormAsync();
-    var input = new AppointmentInput(ParseId(form["cliente"].ToString()), ParseId(form["barbero"].ToString()),
-        ParseId(form["servicio"].ToString()), form["fecha"].ToString());
-    var choices = await scheduling.ChoicesAsync(user, c.RequestAborted);
-    try { await scheduling.EditAsync(user, id, input, c.RequestAborted); }
-    catch (ArgumentException error)
-    {
-        return Results.Content(StaffPages.AppointmentForm(choices, input,
-            anti.GetAndStoreTokens(c).RequestToken!, error.Message, id, c.Request.PathBase.Value),
-            "text/html; charset=utf-8", statusCode: 400);
-    }
-    return Results.Redirect(Url(c, "/agenda?actualizada=1"));
-}).RequireAuthorization();
-app.MapPost("/citas/{id:long}/cancelar", async (long id, HttpContext c, StaffAuth auth,
-    StaffScheduling scheduling, IAntiforgery anti) =>
-{
-    if (!await ValidForm(c, anti)) return Results.BadRequest();
-    var user = await CurrentStaff(c, auth);
-    if (user is null || !StaffScheduling.CanCreate(user.Role)) return Forbidden(c);
-    try { await scheduling.CancelAsync(user, id, c.RequestAborted); }
-    catch (ArgumentException error)
-    {
-        var rows = await auth.AppointmentsAsync(user, c.RequestAborted);
-        return Results.Content(StaffPages.Agenda(user, rows, anti.GetAndStoreTokens(c).RequestToken!,
-            c.Request.PathBase.Value, error: error.Message), "text/html; charset=utf-8", statusCode: 400);
-    }
-    return Results.Redirect(Url(c, "/agenda?cancelada=1"));
-}).RequireAuthorization();
-app.MapPost("/citas/{id:long}/cobrar", async (long id, HttpContext c, StaffAuth auth,
-    StaffScheduling scheduling, IAntiforgery anti) =>
-{
-    if (!await ValidForm(c, anti)) return Results.BadRequest();
-    var user = await CurrentStaff(c, auth);
-    if (user is null || !StaffScheduling.CanCreate(user.Role)) return Forbidden(c);
-    try { await scheduling.PayAsync(user, id, c.RequestAborted); }
-    catch (UnauthorizedAccessException) { return Forbidden(c); }
-    catch (ArgumentException error)
-    {
-        var rows = await auth.AppointmentsAsync(user, c.RequestAborted);
-        return Results.Content(StaffPages.Agenda(user, rows, anti.GetAndStoreTokens(c).RequestToken!,
-            c.Request.PathBase.Value, error: error.Message), "text/html; charset=utf-8", statusCode: 400);
-    }
-    return Results.Redirect(Url(c, "/agenda?cobrada=1"));
-}).RequireAuthorization();
-app.MapPost("/agenda/{id:long}/iniciar", async (long id, HttpContext c, StaffAuth auth,
-    StaffScheduling scheduling, IAntiforgery anti) =>
-    await ChangeService(c, auth, scheduling, anti, id, false)).RequireAuthorization();
-app.MapPost("/agenda/{id:long}/finalizar", async (long id, HttpContext c, StaffAuth auth,
-    StaffScheduling scheduling, IAntiforgery anti) =>
-    await ChangeService(c, auth, scheduling, anti, id, true)).RequireAuthorization();
-app.MapGet("/clientes", async (HttpContext c, StaffAuth auth, StaffClients clients) =>
-{
-    var user = await CurrentStaff(c, auth);
-    if (user is null || !StaffClients.CanManage(user.Role)) return Forbidden(c);
-    var search = c.Request.Query["buscar"].ToString();
-    var rows = await clients.SearchAsync(user, search, c.RequestAborted);
-    return Html(StaffPages.Clients(rows, search, c.Request.Query.ContainsKey("guardado"), c.Request.PathBase.Value));
-}).RequireAuthorization();
-app.MapGet("/clientes/nuevo", async (HttpContext c, StaffAuth auth, IAntiforgery anti) =>
-{
-    var user = await CurrentStaff(c, auth);
-    if (user is null || !StaffClients.CanManage(user.Role)) return Forbidden(c);
-    return Html(StaffPages.ClientForm(0, new("", "", ""), anti.GetAndStoreTokens(c).RequestToken!, basePath: c.Request.PathBase.Value));
-}).RequireAuthorization();
-app.MapPost("/clientes/nuevo", async (HttpContext c, StaffAuth auth, StaffClients clients, IAntiforgery anti) =>
-    await SaveClient(c, auth, clients, anti, 0)).RequireAuthorization();
-app.MapGet("/clientes/{id:long}/editar", async (long id, HttpContext c, StaffAuth auth, StaffClients clients, IAntiforgery anti) =>
-{
-    var user = await CurrentStaff(c, auth);
-    if (user is null || !StaffClients.CanManage(user.Role)) return Forbidden(c);
-    var client = await clients.FindAsync(user, id, c.RequestAborted);
-    return client is null ? Results.NotFound() : Html(StaffPages.ClientForm(id,
-        new(client.Name, client.Phone, client.Email), anti.GetAndStoreTokens(c).RequestToken!, basePath: c.Request.PathBase.Value));
-}).RequireAuthorization();
-app.MapPost("/clientes/{id:long}/editar", async (long id, HttpContext c, StaffAuth auth, StaffClients clients, IAntiforgery anti) =>
-    await SaveClient(c, auth, clients, anti, id)).RequireAuthorization();
-app.MapPost("/salir", async (HttpContext c, IAntiforgery anti) =>
-{
-    if (!await ValidForm(c, anti)) return Results.BadRequest();
-    await c.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-    return Results.Redirect(Url(c, "/entrar"));
-}).RequireAuthorization();
-app.MapGet("/denegado", (HttpContext c) => Forbidden(c));
-app.Run();
-
-static IResult Html(string value) => Results.Content(value, "text/html; charset=utf-8");
-static IResult Forbidden(HttpContext c) => Results.Content(StaffPages.Denied(c.Request.PathBase.Value), "text/html; charset=utf-8", statusCode: 403);
-static string Url(HttpContext c, string path) => c.Request.PathBase + path;
-static long ParseId(string value) => long.TryParse(value, out var id) ? id : 0;
-static async Task<StaffIdentity?> CurrentStaff(HttpContext c, StaffAuth auth) =>
-    long.TryParse(c.User.FindFirstValue(ClaimTypes.NameIdentifier), out var id)
-        ? await auth.CurrentAsync(id, c.RequestAborted) : null;
-static async Task<IResult> SaveClient(HttpContext c, StaffAuth auth, StaffClients clients, IAntiforgery anti, long id)
-{
-    if (!await ValidForm(c, anti)) return Results.BadRequest();
-    var user = await CurrentStaff(c, auth);
-    if (user is null || !StaffClients.CanManage(user.Role)) return Forbidden(c);
-    var form = await c.Request.ReadFormAsync();
-    var input = new ClientInput(form["nombre"].ToString(), form["telefono"].ToString(), form["correo"].ToString());
-    try { await clients.SaveAsync(user, id, input, c.RequestAborted); }
-    catch (ArgumentException e)
-    {
-        return Results.Content(StaffPages.ClientForm(id, input,
-            anti.GetAndStoreTokens(c).RequestToken!, e.Message, c.Request.PathBase.Value), "text/html; charset=utf-8", statusCode: 400);
-    }
-    return Results.Redirect(Url(c, "/clientes?guardado=1"));
-}
-static async Task<IResult> ChangeService(HttpContext c, StaffAuth auth, StaffScheduling scheduling,
-    IAntiforgery anti, long id, bool complete)
-{
-    if (!await ValidForm(c, anti)) return Results.BadRequest();
-    var user = await CurrentStaff(c, auth);
-    if (user is null) return Forbidden(c);
-    try { await scheduling.ChangeServiceStateAsync(user, id, complete, c.RequestAborted); }
-    catch (UnauthorizedAccessException) { return Forbidden(c); }
-    catch (ArgumentException error)
-    {
-        var rows = await auth.AppointmentsAsync(user, c.RequestAborted);
-        return Results.Content(StaffPages.Agenda(user, rows, anti.GetAndStoreTokens(c).RequestToken!,
-            c.Request.PathBase.Value, error: error.Message), "text/html; charset=utf-8", statusCode: 400);
-    }
-    return Results.Redirect(Url(c, "/agenda"));
-}
-static async Task<bool> ValidForm(HttpContext c, IAntiforgery anti)
-{
-    try { await anti.ValidateRequestAsync(c); return true; }
-    catch (AntiforgeryValidationException) { return false; }
-}
-public partial class Program { }
+ßY„E‘Òk-j»!ŠškŠ{T×«iÛ¦n×«š)Ú•11Û¦mÕÍ¥¹œMåÍÑ•´¹M•ÕÉ¥Ñä¹±…¥µÌì)ÕÍ¥¹œMåÍÑ•´¹±½‰…±¥é…Ñ¥½¸ì)ÕÍ¥¹œ…‘•±½Ü¹A•ÉÍ½¹…°ì)ÕÍ¥¹œ5¥É½Í½™Ð¹ÍÁ9•Ñ½É”¹¹Ñ¥™½É•Éäì)ÕÍ¥¹œ5¥É½Í½™Ð¹ÍÁ9•Ñ½É”¹ÕÑ¡•¹Ñ¥…Ñ¥½¸ì)ÕÍ¥¹œ5¥É½Í½™Ð¹ÍÁ9•Ñ½É”¹ÕÑ¡•¹Ñ¥…Ñ¥½¸¹½½­¥•Ìì)ÕÍ¥¹œ5¥É½Í½™Ð¹ÍÁ9•Ñ½É”¹…Ñ…AÉ½Ñ•Ñ¥½¸ì)ÕÍ¥¹œ5¥É½Í½™Ð¹ÍÁ9•Ñ½É”¹I…Ñ•1¥µ¥Ñ¥¹œì()Ù…È‰Õ¥±‘•È€ô]•‰ÁÁ±¥…Ñ¥½¸¹É•…Ñ•	Õ¥±‘•È¡…ÉÌ¤ì)‰Õ¥±‘•È¹M•ÉÙ¥•Ì¹‘‘M¥¹±•Ñ½¸ñMÑ…™™ÕÑ ø ¤ì)‰Õ¥±‘•È¹M•ÉÙ¥•Ì¹‘‘M¥¹±•Ñ½¸ñMÑ…™™±¥•¹ÑÌø ¤ì)‰Õ¥±‘•È¹M•ÉÙ¥•Ì¹‘‘M¥¹±•Ñ½¸ñMÑ…™™M¡•‘Õ±¥¹œø ¤ì)‰Õ¥±‘•È¹M•ÉÙ¥•Ì¹‘‘M¥¹±•Ñ½¸ñMÑ…™™…Í ø ¤ì)‰Õ¥±‘•È¹M•ÉÙ¥•Ì¹‘‘M¥¹±•Ñ½¸ñMÑ…™™M…±•Ìø ¤ì)‰Õ¥±‘•È¹M•ÉÙ¥•Ì¹‘‘M¥¹±•Ñ½¸ñMÑ…™™I•Á½ÉÑÌø ¤ì)‰Õ¥±‘•È¹M•ÉÙ¥•Ì¹‘‘M¥¹±•Ñ½¸ñMÑ…™™½µ‰½Ìø ¤ì)‰Õ¥±‘•È¹M•ÉÙ¥•Ì¹‘‘M¥¹±•Ñ½¸ñMÑ…™™UÍ•ÉÌø ¤ì)‰Õ¥±‘•È¹M•ÉÙ¥•Ì¹‘‘M¥¹±•Ñ½¸ñMÑ…™™…Í¡‰½…Éø ¤ì)‰Õ¥±‘•È¹M•ÉÙ¥•Ì¹‘‘M¥¹±•Ñ½¸ñAÕ‰±¥I•Í•ÉÙ…Ñ¥½¹Ìø ¤ì)‰Õ¥±‘•È¹M•ÉÙ¥•Ì¹‘‘¹Ñ¥™½É•Éä¡¼€ôø¼¹½Éµ¥•±‘9…µ”€ô€‰}}I•ÅÕ•ÍÑY•É¥™¥…Ñ¥½¹Q½­•¸ˆ¤ì)‰Õ¥±‘•È¹M•ÉÙ¥•Ì¹‘‘I…Ñ•1¥µ¥Ñ•È¡¼€ôø)ì(€€€¼¹I•©•Ñ¥½¹MÑ…ÑÕÍ½‘”€ô€ÐÈäì(€€€¼¹‘‘A½±¥ä ‰±½¥¸ˆ°½¹Ñ•áÐ€ôøMåÍÑ•´¹Q¡É•…‘¥¹œ¹I…Ñ•1¥µ¥Ñ¥¹œ¹I…Ñ•1¥µ¥ÑA…ÉÑ¥Ñ¥½¸¹•Ñ¥á•‘]¥¹‘½Ý1¥µ¥Ñ•È (€€€€€€€½¹Ñ•áÐ¹½¹¹•Ñ¥½¸¹I•µ½Ñ•%Á‘‘É•ÍÌü¹Q½MÑÉ¥¹œ ¤€üü€‰Õ¹­¹½Ý¸ˆ°(€€€€€€€|€ôø¹•ÜMåÍÑ•´¹Q¡É•…‘¥¹œ¹I…Ñ•1¥µ¥Ñ¥¹œ¹¥á•‘]¥¹‘½ÝI…Ñ•1¥µ¥Ñ•É=ÁÑ¥½¹Ì(€€€€€€€ìA•Éµ¥Ñ1¥µ¥Ð€ô€ÄÀ°]¥¹‘½Ü€ôQ¥µ•MÁ…¸¹É½µ5¥¹ÕÑ•Ì Ä¤°EÕ•Õ•1¥µ¥Ð€ô€Àô¤¤ì(€€€¼¹‘‘A½±¥ä ‰ÁÕ‰±¥Œµ‰½½­¥¹œˆ°½¹Ñ•áÐ€ôøMåÍÑ•´¹Q¡É•…‘¥¹œ¹I…Ñ•1¥µ¥Ñ¥¹œ¹I…Ñ•1¥µ¥ÑA…ÉÑ¥Ñ¥½¸¹•Ñ¥á•‘]¥¹‘½Ý1¥µ¥Ñ•È (€€€€€€€½¹Ñ•áÐ¹½¹¹•Ñ¥½¸¹I•µ½Ñ•%Á‘‘É•ÍÌü¹Q½MÑÉ¥¹œ ¤€üü€‰Õ¹­¹½Ý¸ˆ°(€€€€€€€|€ôø¹•ÜMåÍÑ•´¹Q¡É•…‘¥¹œ¹I…Ñ•1¥µ¥Ñ¥¹œ¹¥á•‘]¥¹‘½ÝI…Ñ•1¥µ¥Ñ•É=ÁÑ¥½¹Ì(€€€€€€€ìA•Éµ¥Ñ1¥µ¥Ð€ô€Ô°]¥¹‘½Ü€ôQ¥µ•MÁ…¸¹É½µ5¥¹ÕÑ•Ì ÄÔ¤°EÕ•Õ•1¥µ¥Ð€ô€Àô¤¤ì)ô¤ì)Ù…È­•åA…Ñ €ô¹Ù¥É½¹µ•¹Ð¹•Ñ¹Ù¥É½¹µ•¹ÑY…É¥…‰±” ‰1=]}Q}AI=QQ%=9}AQ ˆ¤ì)¥˜€ …‰Õ¥±‘•È¹¹Ù¥É½¹µ•¹Ð¹%Í•Ù•±½Áµ•¹Ð ¤€˜˜ÍÑÉ¥¹œ¹%Í9Õ±±=É]¡¥Ñ•MÁ…”¡­•åA…Ñ ¤¤(€€€Ñ¡É½Ü¹•Ü%¹Ù…±¥‘=Á•É…Ñ¥½¹á•ÁÑ¥½¸ ‰…±Ñ„±„ÉÕÑ„ÁÉ¥Ù…‘„‘”ÁÉ½Ñ•§Í¸‘”Í•Í¥½¹•Ì¸ˆ¤ì)¥˜€ …ÍÑÉ¥¹œ¹%Í9Õ±±=É]¡¥Ñ•MÁ…”¡­•åA…Ñ ¤¤)ì(€€€¥É•Ñ½Éä¹É•…Ñ•¥É•Ñ½Éä¡­•åA…Ñ ¤ì(€€€Ù…ÈÁÉ½Ñ•Ñ¥½¸€ô‰Õ¥±‘•È¹M•ÉÙ¥•Ì¹‘‘…Ñ…AÉ½Ñ•Ñ¥½¸ ¤¹M•ÑÁÁ±¥…Ñ¥½¹9…µ” ‰…‘•±½Ü¹A•ÉÍ½¹…°ˆ¤(€€€€€€€€¹A•ÉÍ¥ÍÑ-•åÍQ½¥±•MåÍÑ•´¡¹•Ü¥É•Ñ½Éå%¹™¼¡­•åA…Ñ ¤¤ì(€€€¥˜€ …‰Õ¥±‘•È¹¹Ù¥É½¹µ•¹Ð¹%Í•Ù•±½Áµ•¹Ð ¤¤(€€€ì(€€€€€€€¥˜€ …=Á•É…Ñ¥¹MåÍÑ•´¹%Í]¥¹‘½ÝÌ ¤¤(€€€€€€€€€€€Ñ¡É½Ü¹•Ü%¹Ù…±¥‘=Á•É…Ñ¥½¹á•ÁÑ¥½¸ ‰ÍÑ”‘•ÍÁ±¥•Õ”É•ÅÕ¥•É”ÁÉ½Ñ•§Í¸•áÁ³µ¥Ñ„‘”±…Ì±…Ù•Ì‘”Í•Í§Í¸¸ˆ¤ì(€€€€€€€ÁÉ½Ñ•Ñ¥½¸¹AÉ½Ñ•Ñ-•åÍ]¥Ñ¡Á…Á¤ ¤ì(€€€ô)ô)‰Õ¥±‘•È¹M•ÉÙ¥•Ì¹‘‘ÕÑ¡•¹Ñ¥…Ñ¥½¸¡½½­¥•ÕÑ¡•¹Ñ¥…Ñ¥½¹•™…Õ±ÑÌ¹ÕÑ¡•¹Ñ¥…Ñ¥½¹M¡•µ”¤¹‘‘½½­¥”¡¼€ôø)ì(€€€¼¹½½­¥”¹9…µ”€ô€‰…‘•±½Ü¹A•ÉÍ½¹…°ˆì(€€€¼¹½½­¥”¹!ÑÑÁ=¹±ä€ôÑÉÕ”ì(€€€¼¹½½­¥”¹M…µ•M¥Ñ”€ôM…µ•M¥Ñ•5½‘”¹MÑÉ¥Ðì(€€€¼¹½½­¥”¹M•ÕÉ•A½±¥ä€ô‰Õ¥±‘•È¹¹Ù¥É½¹µ•¹Ð¹%Í•Ù•±½Áµ•¹Ð ¤€ü½½­¥•M•ÕÉ•A½±¥ä¹M…µ•ÍI•ÅÕ•ÍÐ€è½½­¥•M•ÕÉ•A½±¥ä¹±Ý…åÌì(€€€¼¹áÁ¥É•Q¥µ•MÁ…¸€ôQ¥µ•MÁ…¸¹É½µ5¥¹ÕÑ•Ì ÌÀ¤ì(€€€¼¹M±¥‘¥¹áÁ¥É…Ñ¥½¸€ô™…±Í”ì(€€€¼¹1½¥¹A…Ñ €ô€ˆ½•¹ÑÉ…Èˆì(€€€¼¹•ÍÍ•¹¥•‘A…Ñ €ô€ˆ½‘•¹•…‘¼ˆì(€€€¼¹Ù•¹ÑÌ¹=¹Y…±¥‘…Ñ•AÉ¥¹¥Á…°€ô…Íå¹Œ½¹Ñ•áÐ€ôø(€€€ì(€€€€€€€¥˜€ …±½¹œ¹QÉåA…ÉÍ”¡½¹Ñ•áÐ¹AÉ¥¹¥Á…°ü¹¥¹‘¥ÉÍÑY…±Õ”¡±…¥µQåÁ•Ì¹9…µ•%‘•¹Ñ¥™¥•È¤°½ÕÐÙ…È¥¤¤(€€€€€€€ì½¹Ñ•áÐ¹I•©•ÑAÉ¥¹¥Á…° ¤ìÉ•ÑÕÉ¸ìô(€€€€€€€ÑÉä(€€€€€€€ì(€€€€€€€€€€€Ù…ÈÕÍ•È€ô…Ý…¥Ð½¹Ñ•áÐ¹!ÑÑÁ½¹Ñ•áÐ¹I•ÅÕ•ÍÑM•ÉÙ¥•Ì¹•ÑI•ÅÕ¥É•‘M•ÉÙ¥”ñMÑ…™™ÕÑ ø ¤(€€€€€€€€€€€€€€€€¹ÕÉÉ•¹ÑÍå¹Œ¡¥°½¹Ñ•áÐ¹!ÑÑÁ½¹Ñ•áÐ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€€€€€€€€€¥˜€¡ÕÍ•È¥Ì¹Õ±°ñðÕÍ•È¹I½±”€„ô½¹Ñ•áÐ¹AÉ¥¹¥Á…°ü¹¥¹‘¥ÉÍÑY…±Õ”¡±…¥µQåÁ•Ì¹I½±”¤(€€€€€€€€€€€€€€€ñðÕÍ•È¹µÁ±½å••%¹Q½MÑÉ¥¹œ ¤€„ô½¹Ñ•áÐ¹AÉ¥¹¥Á…°ü¹¥¹‘¥ÉÍÑY…±Õ” ‰•µÁ±½å•”ˆ¤¤(€€€€€€€€€€€€€€€½¹Ñ•áÐ¹I•©•ÑAÉ¥¹¥Á…° ¤ì(€€€€€€€ô(€€€€€€€…Ñ ì½¹Ñ•áÐ¹I•©•ÑAÉ¥¹¥Á…° ¤ìô(€€€ôì)ô¤ì)‰Õ¥±‘•È¹M•ÉÙ¥•Ì¹‘‘ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)Ù…È…ÁÀ€ô‰Õ¥±‘•È¹	Õ¥± ¤ì)|€ô…ÁÀ¹M•ÉÙ¥•Ì¹•ÑI•ÅÕ¥É•‘M•ÉÙ¥”ñMÑ…™™ÕÑ ø ¤ì€¼¼1„…Á±¥…§Í¸™…±±„•ÉÉ…‘„Í¤™…±Ñ…¸Í•É•Ñ½Ì¼Q1L¸)¥˜€¡…ÁÀ¹¹Ù¥É½¹µ•¹Ð¹%Í•Ù•±½Áµ•¹Ð ¤€˜˜¹Ù¥É½¹µ•¹Ð¹•Ñ¹Ù¥É½¹µ•¹ÑY…É¥…‰±” ‰1=]}AQ!}	Mˆ¤¥Ìì1•¹Ñ è€ø€Àô±½…±	…Í”¤(€€€…ÁÀ¹UÍ•A…Ñ¡	…Í”¡±½…±	…Í”¤ì)¥˜€ ……ÁÀ¹¹Ù¥É½¹µ•¹Ð¹%Í•Ù•±½Áµ•¹Ð ¤¤ì…ÁÀ¹UÍ•!ÍÑÌ ¤ì…ÁÀ¹UÍ•!ÑÑÁÍI•‘¥É•Ñ¥½¸ ¤ìô)…ÁÀ¹UÍ•MÑ…Ñ¥¥±•Ì¡¹•ÜMÑ…Ñ¥¥±•=ÁÑ¥½¹Ìì=¹AÉ•Á…É•I•ÍÁ½¹Í”€ô½¹Ñ•áÐ€ôø)ì(€€€Ù…È¹…µ”€ô½¹Ñ•áÐ¹¥±”¹9…µ”ì(€€€½¹Ñ•áÐ¹½¹Ñ•áÐ¹I•ÍÁ½¹Í”¹!•…‘•ÉÌ¹…¡•½¹ÑÉ½°€ô¹…µ”¹¹‘Í]¥Ñ  ˆ¹Á¹œˆ°MÑÉ¥¹½µÁ…É¥Í½¸¹=É‘¥¹…±%¹½É•…Í”¤(€€€€€€€€ü€‰ÁÕ‰±¥Œ±µ…àµ…”ôÌÄÔÌØÀÀÀ±¥µµÕÑ…‰±”ˆ€è€‰¹¼µ…¡”ˆì)ôô¤ì)…ÁÀ¹UÍ”¡…Íå¹Œ€¡½¹Ñ•áÐ°¹•áÐ¤€ôø)ì(€€€½¹Ñ•áÐ¹I•ÍÁ½¹Í”¹=¹MÑ…ÉÑ¥¹œ  ¤€ôø(€€€ì(€€€€€€€¥˜€ …½¹Ñ•áÐ¹I•ÍÁ½¹Í”¹!•…‘•ÉÌ¹½¹Ñ…¥¹Í-•ä ‰…¡”µ½¹ÑÉ½°ˆ¤¤(€€€€€€€€€€€½¹Ñ•áÐ¹I•ÍÁ½¹Í”¹!•…‘•ÉÌ¹…¡•½¹ÑÉ½°€ô€‰¹¼µÍÑ½É”ˆì(€€€€€€€É•ÑÕÉ¸Q…Í¬¹½µÁ±•Ñ•‘Q…Í¬ì(€€€ô¤ì(€€€…Ý…¥Ð¹•áÐ ¤ì)ô¤ì)…ÁÀ¹UÍ•á•ÁÑ¥½¹!…¹‘±•È¡¡…¹‘±•È€ôø¡…¹‘±•È¹IÕ¸¡…Íå¹Œ½¹Ñ•áÐ€ôø)ì(€€€½¹Ñ•áÐ¹I•ÍÁ½¹Í”¹MÑ…ÑÕÍ½‘”€ô€ÔÀÌì(€€€½¹Ñ•áÐ¹I•ÍÁ½¹Í”¹½¹Ñ•¹ÑQåÁ”€ô€‰Ñ•áÐ½¡Ñµ°ì¡…ÉÍ•ÐõÕÑ˜´àˆì(€€€…Ý…¥Ð½¹Ñ•áÐ¹I•ÍÁ½¹Í”¹]É¥Ñ•Íå¹Œ¡MÑ…™™A…•Ì¹U¹…Ù…¥±…‰±”¡½¹Ñ•áÐ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤¤ì)ô¤¤ì)…ÁÀ¹UÍ•I…Ñ•1¥µ¥Ñ•È ¤ì)…ÁÀ¹UÍ•ÕÑ¡•¹Ñ¥…Ñ¥½¸ ¤ì)…ÁÀ¹UÍ•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì()…ÁÀ¹5…Á•Ð ˆ½É•Í•ÉÙ…Èˆ°…Íå¹Œ€¡!ÑÑÁ½¹Ñ•áÐŒ°AÕ‰±¥I•Í•ÉÙ…Ñ¥½¹ÌÉ•Í•ÉÙ…Ñ¥½¹Ì°%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø)ì(€€€Ù…È¡½¥•Ì€ô…Ý…¥ÐÉ•Í•ÉÙ…Ñ¥½¹Ì¹¡½¥•ÍÍå¹Œ¡Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€Ù…ÈÑ½­•¸€ô…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„ì(€€€É•ÑÕÉ¸!Ñµ°¡MÑ…™™A…•Ì¹AÕ‰±¥I•Í•ÉÙ…Ñ¥½¹½É´¡¡½¥•Ì°(€€€€€€€¹•Ü ˆˆ°€ˆˆ°€ˆˆ°€À°€À°€ˆˆ°Õ¥¹9•ÝÕ¥ ¤¹Q½MÑÉ¥¹œ ‰ˆ¤¤°Ñ½­•¸°(€€€€€€€Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤¤ì)ô¤ì)…ÁÀ¹5…ÁA½ÍÐ ˆ½É•Í•ÉÙ…Èˆ°…Íå¹Œ€¡!ÑÑÁ½¹Ñ•áÐŒ°AÕ‰±¥I•Í•ÉÙ…Ñ¥½¹ÌÉ•Í•ÉÙ…Ñ¥½¹Ì°%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø)ì(€€€¥˜€ ……Ý…¥ÐY…±¥‘½É´¡Œ°…¹Ñ¤¤¤É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ ¤ì(€€€Ù…È™½É´€ô…Ý…¥ÐŒ¹I•ÅÕ•ÍÐ¹I•…‘½ÉµÍå¹Œ ¤ì(€€€¥˜€ …ÍÑÉ¥¹œ¹%Í9Õ±±=É]¡¥Ñ•MÁ…”¡™½Éµl‰Í¥Ñ¥½}Ý•ˆ‰t¤¤(€€€€€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹I•‘¥É•Ð¡UÉ°¡Œ°€ˆ½É•Í•ÉÙ…Èˆ¤¤ì(€€€Ù…È¥¹ÁÕÐ€ô¹•ÜAÕ‰±¥I•Í•ÉÙ…Ñ¥½¹%¹ÁÕÐ¡™½Éµl‰¹½µ‰É”‰t¹Q½MÑÉ¥¹œ ¤°™½Éµl‰Ñ•±•™½¹¼‰t¹Q½MÑÉ¥¹œ ¤°(€€€€€€€™½Éµl‰½ÉÉ•¼‰t¹Q½MÑÉ¥¹œ ¤°A…ÉÍ•%¡™½Éµl‰‰…É‰•É¼‰t¹Q½MÑÉ¥¹œ ¤¤°A…ÉÍ•%¡™½Éµl‰Í•ÉÙ¥¥¼‰t¹Q½MÑÉ¥¹œ ¤¤°(€€€€€€€™½Éµl‰™•¡„‰t¹Q½MÑÉ¥¹œ ¤°™½Éµl‰É•™•É•¹¥„‰t¹Q½MÑÉ¥¹œ ¤¤ì(€€€ÑÉä(€€€ì(€€€€€€€Ù…È…ÁÁ½¥¹Ñµ•¹Ñ%€ô…Ý…¥ÐÉ•Í•ÉÙ…Ñ¥½¹Ì¹É•…Ñ•Íå¹Œ¡¥¹ÁÕÐ°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€€€€€Ù…ÈÉ••¥ÁÐ€ô…Ý…¥ÐÉ•Í•ÉÙ…Ñ¥½¹Ì¹I••¥ÁÑÍå¹Œ¡…ÁÁ½¥¹Ñµ•¹Ñ%°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€€€€€¥˜€¡É••¥ÁÐ¥Ì¹Õ±°¤(€€€€€€€€€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹½¹Ñ•¹Ð ‰1„¥Ñ„ÅÕ•“ÌÕ…É‘…‘„°Á•É¼¹¼Í”ÁÕ‘¥•É½¸…É…ÈÍÕÌ‘•Ñ…±±•Ì¸½¹Ñ…Ñ„„É••Á§Í¸¸ˆ°(€€€€€€€€€€€€€€€€‰Ñ•áÐ½Á±…¥¸ì¡…ÉÍ•ÐõÕÑ˜´àˆ°ÍÑ…ÑÕÍ½‘”è€ÔÀÀ¤ì(€€€€€€€É•ÑÕÉ¸!Ñµ°¡MÑ…™™A…•Ì¹AÕ‰±¥I•Í•ÉÙ…Ñ¥½¹½¹™¥Éµ•¡É••¥ÁÐ°Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤¤ì(€€€ô(€€€…Ñ €¡ÉÕµ•¹Ñá•ÁÑ¥½¸•ÉÉ½È¤(€€€ì(€€€€€€€Ù…È¡½¥•Ì€ô…Ý…¥ÐÉ•Í•ÉÙ…Ñ¥½¹Ì¹¡½¥•ÍÍå¹Œ¡Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€€€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹½¹Ñ•¹Ð¡MÑ…™™A…•Ì¹AÕ‰±¥I•Í•ÉÙ…Ñ¥½¹½É´¡¡½¥•Ì°¥¹ÁÕÐ°(€€€€€€€€€€€…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”°•ÉÉ½Èè•ÉÉ½È¹5•ÍÍ…”¤°(€€€€€€€€€€€€‰Ñ•áÐ½¡Ñµ°ì¡…ÉÍ•ÐõÕÑ˜´àˆ°ÍÑ…ÑÕÍ½‘”è€ÐÀÀ¤ì(€€€ô)ô¤¹I•ÅÕ¥É•I…Ñ•1¥µ¥Ñ¥¹œ ‰ÁÕ‰±¥Œµ‰½½­¥¹œˆ¤ì()…ÁÀ¹5…Á•Ð ˆ½•¹ÑÉ…Èˆ°€¡!ÑÑÁ½¹Ñ•áÐŒ°%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø(€€€!Ñµ°¡MÑ…™™A…•Ì¹1½¥¸¡…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°‰…Í•A…Ñ èŒ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤¤¤ì)…ÁÀ¹5…ÁA½ÍÐ ˆ½•¹ÑÉ…Èˆ°…Íå¹Œ€¡!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø)ì(€€€¥˜€ ……Ý…¥ÐY…±¥‘½É´¡Œ°…¹Ñ¤¤¤É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ ¤ì(€€€Ù…È™½É´€ô…Ý…¥ÐŒ¹I•ÅÕ•ÍÐ¹I•…‘½ÉµÍå¹Œ ¤ì(€€€Ù…ÈÉ•ÍÕ±Ð€ô…Ý…¥Ð…ÕÑ ¹	•¥¹Íå¹Œ¡™½Éµl‰ÕÍÕ…É¥¼‰t¹Q½MÑÉ¥¹œ ¤°™½Éµl‰Á…ÍÍÝ½É‰t¹Q½MÑÉ¥¹œ ¤°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€¥˜€¡É•ÍÕ±Ð¹MÑ…ÑÕÌ€ôô	•¥¹MÑ…ÑÕÌ¹%¹Ù…±¥¤(€€€€€€€É•ÑÕÉ¸!Ñµ°¡MÑ…™™A…•Ì¹1½¥¸¡…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°€‰É•‘•¹¥…±•Ì¥¹Û…±¥‘…Ì¼Õ•¹Ñ„¹¼‘¥ÍÁ½¹¥‰±”¸ˆ°Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤¤ì(€€€¥˜€¡É•ÍÕ±Ð¹MÑ…ÑÕÌ€ôô	•¥¹MÑ…ÑÕÌ¹¹É½±±µ•¹ÑI•ÅÕ¥É•¤(€€€€€€€É•ÑÕÉ¸!Ñµ°¡MÑ…™™A…•Ì¹1½¥¸¡…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°€‰½¹™¥ÕÉ”ÁÉ¥µ•É¼•°Í•Õ¹‘¼™…Ñ½È•¸…‘•±½Ü‘”•ÍÉ¥Ñ½É¥¼¸ˆ°Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤¤ì(€€€Œ¹I•ÍÁ½¹Í”¹½½­¥•Ì¹ÁÁ•¹ ‰…‘•±½Ü¹A•¹‘¥¹œˆ°É•ÍÕ±Ð¹Q½­•¸„°¹•Ü½½­¥•=ÁÑ¥½¹Ì(€€€ì!ÑÑÁ=¹±ä€ôÑÉÕ”°M•ÕÉ”€ô€……ÁÀ¹¹Ù¥É½¹µ•¹Ð¹%Í•Ù•±½Áµ•¹Ð ¤°M…µ•M¥Ñ”€ôM…µ•M¥Ñ•5½‘”¹MÑÉ¥Ð°(€€€€€5…á”€ôQ¥µ•MÁ…¸¹É½µ5¥¹ÕÑ•Ì Ô¤°A…Ñ €ôŒ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹!…ÍY…±Õ”€üŒ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”€è€ˆ¼ˆô¤ì(€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹I•‘¥É•Ð¡UÉ°¡Œ°€ˆ½Ù•É¥™¥…Èˆ¤¤ì)ô¤¹I•ÅÕ¥É•I…Ñ•1¥µ¥Ñ¥¹œ ‰±½¥¸ˆ¤ì)…ÁÀ¹5…Á•Ð ˆ½Ù•É¥™¥…Èˆ°€¡!ÑÑÁ½¹Ñ•áÐŒ°%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø(€€€!Ñµ°¡MÑ…™™A…•Ì¹Y•É¥™ä¡…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°‰…Í•A…Ñ èŒ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤¤¤ì)…ÁÀ¹5…ÁA½ÍÐ ˆ½Ù•É¥™¥…Èˆ°…Íå¹Œ€¡!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø)ì(€€€¥˜€ ……Ý…¥ÐY…±¥‘½É´¡Œ°…¹Ñ¤¤¤É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ ¤ì(€€€Ù…È™½É´€ô…Ý…¥ÐŒ¹I•ÅÕ•ÍÐ¹I•…‘½ÉµÍå¹Œ ¤ì(€€€Ù…ÈÕÍ•È€ô…Ý…¥Ð…ÕÑ ¹Y•É¥™åÍå¹Œ¡Œ¹I•ÅÕ•ÍÐ¹½½­¥•Íl‰…‘•±½Ü¹A•¹‘¥¹œ‰t°™½Éµl‰½‘¥¼‰t¹Q½MÑÉ¥¹œ ¤°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€¥˜€¡ÕÍ•È¥Ì¹Õ±°¤(€€€€€€€É•ÑÕÉ¸!Ñµ°¡MÑ…™™A…•Ì¹Y•É¥™ä¡…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°€‰Í‘¥¼¥¹Û…±¥‘¼¼Ù•É¥™¥…§Í¸Ù•¹¥‘„¸ˆ°Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤¤ì(€€€Œ¹I•ÍÁ½¹Í”¹½½­¥•Ì¹•±•Ñ” ‰…‘•±½Ü¹A•¹‘¥¹œˆ°¹•Ü½½­¥•=ÁÑ¥½¹Ì(€€€ìA…Ñ €ôŒ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹!…ÍY…±Õ”€üŒ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”€è€ˆ¼ˆô¤ì(€€€Ù…È±…¥µÌ€ô¹•Ýmtì¹•Ü±…¥´¡±…¥µQåÁ•Ì¹9…µ•%‘•¹Ñ¥™¥•È°ÕÍ•È¹%¹Q½MÑÉ¥¹œ ¤¤°(€€€€€€€¹•Ü±…¥´¡±…¥µQåÁ•Ì¹9…µ”°ÕÍ•È¹9…µ”¤°¹•Ü±…¥´¡±…¥µQåÁ•Ì¹I½±”°ÕÍ•È¹I½±”¤°(€€€€€€€¹•Ü±…¥´ ‰•µÁ±½å•”ˆ°ÕÍ•È¹µÁ±½å••%¹Q½MÑÉ¥¹œ ¤¤ôì(€€€…Ý…¥ÐŒ¹M¥¹%¹Íå¹Œ¡½½­¥•ÕÑ¡•¹Ñ¥…Ñ¥½¹•™…Õ±ÑÌ¹ÕÑ¡•¹Ñ¥…Ñ¥½¹M¡•µ”°(€€€€€€€¹•Ü±…¥µÍAÉ¥¹¥Á…°¡¹•Ü±…¥µÍ%‘•¹Ñ¥Ñä¡±…¥µÌ°½½­¥•ÕÑ¡•¹Ñ¥…Ñ¥½¹•™…Õ±ÑÌ¹ÕÑ¡•¹Ñ¥…Ñ¥½¹M¡•µ”¤¤°(€€€€€€€¹•ÜÕÑ¡•¹Ñ¥…Ñ¥½¹AÉ½Á•ÉÑ¥•Ìì%ÍA•ÉÍ¥ÍÑ•¹Ð€ô™…±Í”°áÁ¥É•ÍUÑŒ€ô…Ñ•Q¥µ•=™™Í•Ð¹UÑ9½Ü¹‘‘5¥¹ÕÑ•Ì ÌÀ¤ô¤ì(€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹I•‘¥É•Ð¡UÉ°¡Œ°€ˆ¼ˆ¤¤ì)ô¤¹I•ÅÕ¥É•I…Ñ•1¥µ¥Ñ¥¹œ ‰±½¥¸ˆ¤ì)…ÁÀ¹5…Á•Ð ˆ¼ˆ°…Íå¹Œ€¡!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °MÑ…™™…Í¡‰½…É‘…Í¡‰½…É°%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø)ì(€€€Ù…ÈÕÍ•È€ô…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ°…ÕÑ ¤ì(€€€¥˜€¡ÕÍ•È¥Ì¹Õ±°¤É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(€€€Ù…ÈÑ½‘…ä€ô…Ñ•=¹±ä¹É½µ…Ñ•Q¥µ”¡AÕ‰±¥I•Í•ÉÙ…Ñ¥½¹Ì¹	ÕÍ¥¹•ÍÍ9½Ü ¤¤ì(€€€Ù…È™É½´€ô…Ñ•=¹±ä¹QÉåA…ÉÍ”¡Œ¹I•ÅÕ•ÍÐ¹EÕ•Éål‰‘•Í‘”‰t°½ÕÐÙ…ÈÁ…ÉÍ•‘É½´¤€üÁ…ÉÍ•‘É½´€èÑ½‘…ä¹‘‘…åÌ ´Ø¤ì(€€€Ù…ÈÑ¼€ô…Ñ•=¹±ä¹QÉåA…ÉÍ”¡Œ¹I•ÅÕ•ÍÐ¹EÕ•Éål‰¡…ÍÑ„‰t°½ÕÐÙ…ÈÁ…ÉÍ•‘Q¼¤€üÁ…ÉÍ•‘Q¼€èÑ½‘…äì(€€€ÑÉä(€€€ì(€€€€€€€Ù…È‘…Ñ„€ô…Ý…¥Ð‘…Í¡‰½…É¹•ÑÍå¹Œ¡ÕÍ•È°™É½´°Ñ¼°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€€€€€É•ÑÕÉ¸!Ñµ°¡MÑ…™™A…•Ì¹!½µ”¡ÕÍ•È°‘…Ñ„°…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°™É½´°Ñ¼°Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤¤ì(€€€ô(€€€…Ñ €¡ÉÕµ•¹Ñá•ÁÑ¥½¸•ÉÉ½È¤(€€€ì(€€€€€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ¡•ÉÉ½È¹5•ÍÍ…”¤ì(€€€ô)ô¤(€€€€¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…Á•Ð ˆ½…•¹‘„ˆ°…Íå¹Œ€¡!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø)ì(€€€Ù…È¥€ô±½¹œ¹A…ÉÍ”¡Œ¹UÍ•È¹¥¹‘¥ÉÍÑY…±Õ”¡±…¥µQåÁ•Ì¹9…µ•%‘•¹Ñ¥™¥•È¤„¤ì(€€€Ù…ÈÕÍ•È€ô…Ý…¥Ð…ÕÑ ¹ÕÉÉ•¹ÑÍå¹Œ¡¥°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€¥˜€¡ÕÍ•È¥Ì¹Õ±°¤É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(€€€Ù…È…ÁÁ½¥¹Ñµ•¹ÑÌ€ô…Ý…¥Ð…ÕÑ ¹ÁÁ½¥¹Ñµ•¹ÑÍÍå¹Œ¡ÕÍ•È°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€ÍÑÉ¥¹œü¹½Ñ¥”€ôŒ¹I•ÅÕ•ÍÐ¹EÕ•Éä¹½¹Ñ…¥¹Í-•ä ‰É•…‘„ˆ¤€ü€‰¥Ñ„É•¥ÍÑÉ…‘„¸ˆ(€€€€€€€€èŒ¹I•ÅÕ•ÍÐ¹EÕ•Éä¹½¹Ñ…¥¹Í-•ä ‰…ÑÕ…±¥é…‘„ˆ¤€ü€‰¥Ñ„…ÑÕ…±¥é…‘„¸ˆ(€€€€€€€€èŒ¹I•ÅÕ•ÍÐ¹EÕ•Éä¹½¹Ñ…¥¹Í-•ä ‰…¹•±…‘„ˆ¤€ü€‰¥Ñ„…¹•±…‘„¸ˆ(€€€€€€€€èŒ¹I•ÅÕ•ÍÐ¹EÕ•Éä¹½¹Ñ…¥¹Í-•ä ‰½‰É…‘„ˆ¤€ü€‰½‰É¼É•¥ÍÑÉ…‘¼ì™…ÑÕÉ„°…©„ä½µ¥Í§Í¸…ÑÕ…±¥é…‘…Ì¸ˆ€è¹Õ±°ì(€€€É•ÑÕÉ¸!Ñµ°¡MÑ…™™A…•Ì¹•¹‘„¡ÕÍ•È°…ÁÁ½¥¹Ñµ•¹ÑÌ°…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°(€€€€€€€Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”°¹½Ñ¥”¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…Á•Ð ˆ½…©„ˆ°…Íå¹Œ€¡!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °MÑ…™™…Í …Í °%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø)ì(€€€Ù…ÈÕÍ•È€ô…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ°…ÕÑ ¤ì(€€€¥˜€¡ÕÍ•È¥Ì¹Õ±°ñð€…MÑ…™™M¡•‘Õ±¥¹œ¹…¹É•…Ñ”¡ÕÍ•È¹I½±”¤¤É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(€€€Ù…ÈÍÑ…Ñ”€ô…Ý…¥Ð…Í ¹ÕÉÉ•¹ÑÍå¹Œ¡ÕÍ•È°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€Ù…Èµ•ÍÍ…”€ôŒ¹I•ÅÕ•ÍÐ¹EÕ•Éä¹½¹Ñ…¥¹Í-•ä ‰…‰¥•ÉÑ„ˆ¤€ü€‰…©„…‰¥•ÉÑ„¸ˆ€èŒ¹I•ÅÕ•ÍÐ¹EÕ•Éä¹½¹Ñ…¥¹Í-•ä ‰•ÉÉ…‘„ˆ¤€ü€‰…©„•ÉÉ…‘„½ÉÉ•Ñ…µ•¹Ñ”¸ˆ€è¹Õ±°ì(€€€É•ÑÕÉ¸!Ñµ°¡MÑ…™™A…•Ì¹…Í ¡ÕÍ•È°ÍÑ…Ñ”°…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”°µ•ÍÍ…”¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…Á•Ð ˆ½Ù•¹Ñ…Ì½¹Õ•Ù„ˆ±…Íå¹Œ¡!ÑÑÁ½¹Ñ•áÐŒ±MÑ…™™ÕÑ …ÕÑ ±MÑ…™™M…±•ÌÍ…±•Ì±%¹Ñ¥™½É•Éä…¹Ñ¤¤ôùì(Ù…ÈÔõ…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ±…ÕÑ ¤í¥˜¡Ô¥Ì¹Õ±±ñð…MÑ…™™M¡•‘Õ±¥¹œ¹…¹É•…Ñ”¡Ô¹I½±”¤¥É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(É•ÑÕÉ¸!Ñµ°¡MÑ…™™A…•Ì¹M…±•½É´¡…Ý…¥ÐÍ…±•Ì¹¡½¥•ÍÍå¹Œ¡Ô±Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤±…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„±Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…Á•Ð ˆ½É•Á½ÉÑ•Ìˆ±…Íå¹Œ¡!ÑÑÁ½¹Ñ•áÐŒ±MÑ…™™ÕÑ …ÕÑ ±MÑ…™™I•Á½ÉÑÌÉ•Á½ÉÑÌ±%¹Ñ¥™½É•Éä…¹Ñ¤¤ôùì(Ù…ÈÔõ…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ±…ÕÑ ¤í¥˜¡Ô¥Ì¹Õ±°¥É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤íÙ…È­¥¹õŒ¹I•ÅÕ•ÍÐ¹EÕ•Éål‰Ñ¥Á¼‰t¹Q½MÑÉ¥¹œ ¤í¥˜¡ÍÑÉ¥¹œ¹%Í9Õ±±=É]¡¥Ñ•MÁ…”¡­¥¹¤¥­¥¹õÔ¹I½±”ôõMÑ…™™I½±•Ì¹	…É‰•É¼ü‰½µ¥Í¥½¹•Ìˆè‰¥Ñ…Ìˆí¥˜ …MÑ…™™I•Á½ÉÑÌ¹±±½Ý•¡Ô¹I½±”±­¥¹¤¥É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(Ù…ÈÑ½‘…äõ…Ñ•=¹±ä¹É½µ…Ñ•Q¥µ”¡AÕ‰±¥I•Í•ÉÙ…Ñ¥½¹Ì¹	ÕÍ¥¹•ÍÍ9½Ü ¤¤íÙ…È™É½´õ…Ñ•=¹±ä¹QÉåA…ÉÍ”¡Œ¹I•ÅÕ•ÍÐ¹EÕ•Éål‰‘•Í‘”‰t±½ÕÐÙ…È˜¤ý˜éÑ½‘…äíÙ…ÈÑ¼õ…Ñ•=¹±ä¹QÉåA…ÉÍ”¡Œ¹I•ÅÕ•ÍÐ¹EÕ•Éål‰¡…ÍÑ„‰t±½ÕÐÙ…ÈÐ¤ýÐéÑ½‘…äíI•Á½ÉÑ…Ñ„ü‘…Ñ„õ¹Õ±°íÍÑÉ¥¹œü•ÉÉ½Èõ¹Õ±°ì(ÑÉåí‘…Ñ„õ…Ý…¥ÐÉ•Á½ÉÑÌ¹•ÑÍå¹Œ¡Ô±­¥¹±™É½´±Ñ¼±Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤íõ…Ñ ¡ÉÕµ•¹Ñá•ÁÑ¥½¸”¥í•ÉÉ½Èõ”¹5•ÍÍ…”íô(É•ÑÕÉ¸!Ñµ°¡MÑ…™™A…•Ì¹I•Á½ÉÑÌ¡Ô±‘…Ñ„±…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„±™É½´¹Q½MÑÉ¥¹œ ‰åååäµ54µ‘ˆ¤±Ñ¼¹Q½MÑÉ¥¹œ ‰åååäµ54µ‘ˆ¤±­¥¹±Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”±•ÉÉ½È¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…Á•Ð ˆ½½µ‰½Ìˆ±…Íå¹Œ¡!ÑÑÁ½¹Ñ•áÐŒ±MÑ…™™ÕÑ …ÕÑ ±MÑ…™™½µ‰½Ì½µ‰½Ì±%¹Ñ¥™½É•Éä…¹Ñ¤¤ôùì(Ù…ÈÔõ…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ±…ÕÑ ¤í¥˜¡Ô¥Ì¹Õ±±ñð…MÑ…™™M¡•‘Õ±¥¹œ¹…¹É•…Ñ”¡Ô¹I½±”¤¥É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(É•ÑÕÉ¸!Ñµ°¡MÑ…™™A…•Ì¹½µ‰½½É´¡…Ý…¥Ð½µ‰½Ì¹¡½¥•ÍÍå¹Œ¡Ô±Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤±…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„±Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”±Œ¹I•ÅÕ•ÍÐ¹EÕ•Éä¹½¹Ñ…¥¹Í-•ä ‰Ù•¹‘¥‘¼ˆ¤¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…Á•Ð ˆ½ÕÍÕ…É¥½Ìˆ±…Íå¹Œ¡!ÑÑÁ½¹Ñ•áÐŒ±MÑ…™™ÕÑ …ÕÑ ±MÑ…™™UÍ•ÉÌÕÍ•ÉÌ±%¹Ñ¥™½É•Éä…¹Ñ¤¤ôùíÙ…ÈÔõ…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ±…ÕÑ ¤í¥˜¡Ô¥Ì¹Õ±±ñð…MÑ…™™UÍ•ÉÌ¹…¹5…¹…”¡Ô¹I½±”¤¥É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤íÉ•ÑÕÉ¸!Ñµ°¡MÑ…™™A…•Ì¹UÍ•ÉÌ¡…Ý…¥ÐÕÍ•ÉÌ¹1¥ÍÑÍå¹Œ¡Ô±Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤±…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„±Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤¤íô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…ÁA½ÍÐ ˆ½ÕÍÕ…É¥½Ìˆ±…Íå¹Œ¡!ÑÑÁ½¹Ñ•áÐŒ±MÑ…™™ÕÑ …ÕÑ ±MÑ…™™UÍ•ÉÌÕÍ•ÉÌ±%¹Ñ¥™½É•Éä…¹Ñ¤¤ôùí¥˜ ……Ý…¥ÐY…±¥‘½É´¡Œ±…¹Ñ¤¤¥É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ ¤íÙ…ÈÔõ…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ±…ÕÑ ¤í¥˜¡Ô¥Ì¹Õ±±ñð…MÑ…™™UÍ•ÉÌ¹…¹5…¹…”¡Ô¹I½±”¤¥É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤íÙ…È˜õ…Ý…¥ÐŒ¹I•ÅÕ•ÍÐ¹I•…‘½ÉµÍå¹Œ ¤í±½¹œ¹QÉåA…ÉÍ”¡™l‰¥‰t±½ÕÐÙ…È¥¤í±½¹œ¹QÉåA…ÉÍ”¡™l‰É½°‰t±½ÕÐÙ…ÈÉ½±”¤íÙ…Èàõ¹•ÜUÍ•É%¹ÁÕÐ¡™l‰¹½µ‰É”‰t¹Q½MÑÉ¥¹œ ¤±™l‰ÕÍÕ…É¥¼‰t¹Q½MÑÉ¥¹œ ¤±™l‰½ÉÉ•¼‰t¹Q½MÑÉ¥¹œ ¤±É½±”±™l‰…Ñ¥Ù¼‰tôô‰½¸ˆ±™l‰Á…ÍÍÝ½É‰t¹Q½MÑÉ¥¹œ ¤¤íÑÉåí…Ý…¥ÐÕÍ•ÉÌ¹M…Ù•Íå¹Œ¡Ô±¥±à±Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤íõ…Ñ ¡ÉÕµ•¹Ñá•ÁÑ¥½¸”¥íÉ•ÑÕÉ¸I•ÍÕ±ÑÌ¹½¹Ñ•¹Ð¡MÑ…™™A…•Ì¹UÍ•ÉÌ¡…Ý…¥ÐÕÍ•ÉÌ¹1¥ÍÑÍå¹Œ¡Ô±Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤±…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„±Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”±”¹5•ÍÍ…”¤°‰Ñ•áÐ½¡Ñµ°ì¡…ÉÍ•ÐõÕÑ˜´àˆ±ÍÑ…ÑÕÍ½‘”èÐÀÀ¤íõ…Ñ ¡U¹…ÕÑ¡½É¥é•‘•ÍÍá•ÁÑ¥½¸¥íÉ•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤íõÉ•ÑÕÉ¸I•ÍÕ±ÑÌ¹I•‘¥É•Ð¡UÉ°¡Œ°ˆ½ÕÍÕ…É¥½ÌýÕ…É‘…‘¼ôÄˆ¤¤íô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…ÁA½ÍÐ ˆ½½µ‰½Ìˆ±…Íå¹Œ¡!ÑÑÁ½¹Ñ•áÐŒ±MÑ…™™ÕÑ …ÕÑ ±MÑ…™™½µ‰½Ì½µ‰½Ì±%¹Ñ¥™½É•Éä…¹Ñ¤¤ôùì(¥˜ ……Ý…¥ÐY…±¥‘½É´¡Œ±…¹Ñ¤¤¥É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ ¤íÙ…ÈÔõ…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ±…ÕÑ ¤í¥˜¡Ô¥Ì¹Õ±±ñð…MÑ…™™M¡•‘Õ±¥¹œ¹…¹É•…Ñ”¡Ô¹I½±”¤¥É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤íÙ…È˜õ…Ý…¥ÐŒ¹I•ÅÕ•ÍÐ¹I•…‘½ÉµÍå¹Œ ¤ì(¥˜ …±½¹œ¹QÉåA…ÉÍ”¡™l‰½µ‰¼‰t±½ÕÐÙ…È½µ‰¼¥ñð…±½¹œ¹QÉåA…ÉÍ”¡™l‰±¥•¹Ñ”‰t±½ÕÐÙ…È±¥•¹Ð¥ñð…±½¹œ¹QÉåA…ÉÍ”¡™l‰‰…É‰•É¼‰t±½ÕÐÙ…È‰…É‰•È¥ñð…‘•¥µ…°¹QÉåA…ÉÍ”¡™l‰É•¥‰¥‘¼‰t±9Õµ‰•ÉMÑå±•Ì¹±±½Ý•¥µ…±A½¥¹Ð±Õ±ÑÕÉ•%¹™¼¹%¹Ù…É¥…¹ÑÕ±ÑÕÉ”±½ÕÐÙ…ÈÉ••¥Ù•¤¥É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ ‰…Ñ½Ì¥¹Û…±¥‘½Ì¸ˆ¤ì(ÑÉåí…Ý…¥Ð½µ‰½Ì¹M•±±Íå¹Œ¡Ô±½µ‰¼±±¥•¹Ð±‰…É‰•È±™l‰µ•Ñ½‘¼‰t¹Q½MÑÉ¥¹œ ¤±É••¥Ù•±Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤íõ…Ñ ¡ÉÕµ•¹Ñá•ÁÑ¥½¸”¥íÉ•ÑÕÉ¸I•ÍÕ±ÑÌ¹½¹Ñ•¹Ð¡MÑ…™™A…•Ì¹½µ‰½½É´¡…Ý…¥Ð½µ‰½Ì¹¡½¥•ÍÍå¹Œ¡Ô±Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤±…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„±Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”±•ÉÉ½Èé”¹5•ÍÍ…”¤°‰Ñ•áÐ½¡Ñµ°ì¡…ÉÍ•ÐõÕÑ˜´àˆ±ÍÑ…ÑÕÍ½‘”èÐÀÀ¤íô(É•ÑÕÉ¸I•ÍÕ±ÑÌ¹I•‘¥É•Ð¡UÉ°¡Œ°ˆ½½µ‰½ÌýÙ•¹‘¥‘¼ôÄˆ¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…ÁA½ÍÐ ˆ½Ù•¹Ñ…Ì½¹Õ•Ù„ˆ±…Íå¹Œ¡!ÑÑÁ½¹Ñ•áÐŒ±MÑ…™™ÕÑ …ÕÑ ±MÑ…™™M…±•ÌÍ…±•Ì±%¹Ñ¥™½É•Éä…¹Ñ¤¤ôùì(¥˜ ……Ý…¥ÐY…±¥‘½É´¡Œ±…¹Ñ¤¤¥É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ ¤íÙ…ÈÔõ…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ±…ÕÑ ¤í¥˜¡Ô¥Ì¹Õ±±ñð…MÑ…™™M¡•‘Õ±¥¹œ¹…¹É•…Ñ”¡Ô¹I½±”¤¥É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(Ù…È˜õ…Ý…¥ÐŒ¹I•ÅÕ•ÍÐ¹I•…‘½ÉµÍå¹Œ ¤íÙ…È±¥¹•Ìõ¹•Ü1¥ÍÐñM…±•1¥¹”ø ¤í™½É•… ¡Ù…È­•ä¥¸˜¹-•åÌ¹]¡•É”¡¬ôù¬¹MÑ…ÉÑÍ]¥Ñ  ‰ÁÉ½‘ÕÑ½|ˆ¤¤¥í¥˜¡±½¹œ¹QÉåA…ÉÍ”¡­•ålä¸¹t±½ÕÐÙ…ÈÁÉ½‘ÕÐ¤˜™¥¹Ð¹QÉåA…ÉÍ”¡™m­•åt¹Q½MÑÉ¥¹œ ¤±½ÕÐÙ…ÈÅÑä¤˜™ÅÑäøÀ¥±¥¹•Ì¹‘¡¹•Ü¡ÁÉ½‘ÕÐ±ÅÑä¤¤íô(¥˜ …±½¹œ¹QÉåA…ÉÍ”¡™l‰±¥•¹Ñ”‰t±½ÕÐÙ…È±¥•¹Ð¥ñð…‘•¥µ…°¹QÉåA…ÉÍ”¡™l‰É•¥‰¥‘¼‰t±9Õµ‰•ÉMÑå±•Ì¹±±½Ý•¥µ…±A½¥¹Ð±Õ±ÑÕÉ•%¹™¼¹%¹Ù…É¥…¹ÑÕ±ÑÕÉ”±½ÕÐÙ…ÈÉ••¥Ù•¤¥É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ ‰…Ñ½Ì‘”Ù•¹Ñ„¥¹Û…±¥‘½Ì¸ˆ¤ì(ÑÉåí…Ý…¥ÐÍ…±•Ì¹M•±±Íå¹Œ¡Ô±±¥•¹Ð±±¥¹•Ì±™l‰µ•Ñ½‘¼‰t¹Q½MÑÉ¥¹œ ¤±É••¥Ù•±Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤íõ…Ñ ¡ÉÕµ•¹Ñá•ÁÑ¥½¸”¥íÉ•ÑÕÉ¸I•ÍÕ±ÑÌ¹½¹Ñ•¹Ð¡MÑ…™™A…•Ì¹M…±•½É´¡…Ý…¥ÐÍ…±•Ì¹¡½¥•ÍÍå¹Œ¡Ô±Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤±…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„±Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”±”¹5•ÍÍ…”¤°‰Ñ•áÐ½¡Ñµ°ì¡…ÉÍ•ÐõÕÑ˜´àˆ±ÍÑ…ÑÕÍ½‘”èÐÀÀ¤íô(É•ÑÕÉ¸I•ÍÕ±ÑÌ¹I•‘¥É•Ð¡UÉ°¡Œ°ˆ½Ù•¹Ñ…Ì½¹Õ•Ù„ýÙ•¹‘¥‘„ôÄˆ¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…ÁA½ÍÐ ˆ½…©„½í…¥½¹ôˆ°…Íå¹Œ€¡ÍÑÉ¥¹œ…¥½¸°!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °MÑ…™™…Í …Í °%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø)ì(€€€¥˜€ ……Ý…¥ÐY…±¥‘½É´¡Œ°…¹Ñ¤¤¤É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ ¤ì(€€€Ù…ÈÕÍ•È€ô…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ°…ÕÑ ¤ì(€€€¥˜€¡ÕÍ•È¥Ì¹Õ±°ñð€…MÑ…™™M¡•‘Õ±¥¹œ¹…¹É•…Ñ”¡ÕÍ•È¹I½±”¤¤É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(€€€Ù…È™½É´€ô…Ý…¥ÐŒ¹I•ÅÕ•ÍÐ¹I•…‘½ÉµÍå¹Œ ¤ì(€€€¥˜€ …‘•¥µ…°¹QÉåA…ÉÍ”¡™½Éµl‰µ½¹Ñ¼‰t¹Q½MÑÉ¥¹œ ¤°9Õµ‰•ÉMÑå±•Ì¹±±½Ý•¥µ…±A½¥¹Ð°Õ±ÑÕÉ•%¹™¼¹%¹Ù…É¥…¹ÑÕ±ÑÕÉ”°½ÕÐÙ…È…µ½Õ¹Ð¤¤(€€€€€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ ‰5½¹Ñ¼¥¹Û…±¥‘¼¸ˆ¤ì(€€€ÑÉä(€€€ì(€€€€€€€¥˜€¡…¥½¸€ôô€‰…‰É¥Èˆ¤…Ý…¥Ð…Í ¹=Á•¹Íå¹Œ¡ÕÍ•È°…µ½Õ¹Ð°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€€€€€•±Í”¥˜€¡…¥½¸€ôô€‰•ÉÉ…Èˆ¤…Ý…¥Ð…Í ¹±½Í•Íå¹Œ¡ÕÍ•È°…µ½Õ¹Ð°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€€€€€•±Í”É•ÑÕÉ¸I•ÍÕ±ÑÌ¹9½Ñ½Õ¹ ¤ì(€€€ô(€€€…Ñ €¡U¹…ÕÑ¡½É¥é•‘•ÍÍá•ÁÑ¥½¸¤ìÉ•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ìô(€€€…Ñ €¡ÉÕµ•¹Ñá•ÁÑ¥½¸”¤ìÉ•ÑÕÉ¸I•ÍÕ±ÑÌ¹½¹Ñ•¹Ð¡MÑ…™™A…•Ì¹…Í ¡ÕÍ•È°…Ý…¥Ð…Í ¹ÕÉÉ•¹ÑÍå¹Œ¡ÕÍ•È°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤°…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”°•ÉÉ½Èé”¹5•ÍÍ…”¤°€‰Ñ•áÐ½¡Ñµ°ì¡…ÉÍ•ÐõÕÑ˜´àˆ°ÍÑ…ÑÕÍ½‘”èÐÀÀ¤ìô(€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹I•‘¥É•Ð¡UÉ°¡Œ°…¥½¸€ôô€‰…‰É¥Èˆ€ü€ˆ½…©„ý…‰¥•ÉÑ„ôÄˆ€è€ˆ½…©„ý•ÉÉ…‘„ôÄˆ¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…Á•Ð ˆ½¥Ñ…Ì½¹Õ•Ù„ˆ°…Íå¹Œ€¡!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °MÑ…™™M¡•‘Õ±¥¹œÍ¡•‘Õ±¥¹œ°%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø)ì(€€€Ù…ÈÕÍ•È€ô…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ°…ÕÑ ¤ì(€€€¥˜€¡ÕÍ•È¥Ì¹Õ±°ñð€…MÑ…™™M¡•‘Õ±¥¹œ¹…¹É•…Ñ”¡ÕÍ•È¹I½±”¤¤É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(€€€Ù…È¡½¥•Ì€ô…Ý…¥ÐÍ¡•‘Õ±¥¹œ¹¡½¥•ÍÍå¹Œ¡ÕÍ•È°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€É•ÑÕÉ¸!Ñµ°¡MÑ…™™A…•Ì¹ÁÁ½¥¹Ñµ•¹Ñ½É´¡¡½¥•Ì°¹•Ü À°€À°€À°€ˆˆ¤°(€€€€€€€…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°‰…Í•A…Ñ èŒ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…ÁA½ÍÐ ˆ½¥Ñ…Ì½¹Õ•Ù„ˆ°…Íå¹Œ€¡!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °MÑ…™™M¡•‘Õ±¥¹œÍ¡•‘Õ±¥¹œ°%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø)ì(€€€¥˜€ ……Ý…¥ÐY…±¥‘½É´¡Œ°…¹Ñ¤¤¤É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ ¤ì(€€€Ù…ÈÕÍ•È€ô…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ°…ÕÑ ¤ì(€€€¥˜€¡ÕÍ•È¥Ì¹Õ±°ñð€…MÑ…™™M¡•‘Õ±¥¹œ¹…¹É•…Ñ”¡ÕÍ•È¹I½±”¤¤É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(€€€Ù…È™½É´€ô…Ý…¥ÐŒ¹I•ÅÕ•ÍÐ¹I•…‘½ÉµÍå¹Œ ¤ì(€€€Ù…È¥¹ÁÕÐ€ô¹•ÜÁÁ½¥¹Ñµ•¹Ñ%¹ÁÕÐ¡A…ÉÍ•%¡™½Éµl‰±¥•¹Ñ”‰t¹Q½MÑÉ¥¹œ ¤¤°A…ÉÍ•%¡™½Éµl‰‰…É‰•É¼‰t¹Q½MÑÉ¥¹œ ¤¤°(€€€€€€€A…ÉÍ•%¡™½Éµl‰Í•ÉÙ¥¥¼‰t¹Q½MÑÉ¥¹œ ¤¤°™½Éµl‰™•¡„‰t¹Q½MÑÉ¥¹œ ¤¤ì(€€€ÑÉäì…Ý…¥ÐÍ¡•‘Õ±¥¹œ¹É•…Ñ•Íå¹Œ¡ÕÍ•È°¥¹ÁÕÐ°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ìô(€€€…Ñ €¡ÉÕµ•¹Ñá•ÁÑ¥½¸•ÉÉ½È¤(€€€ì(€€€€€€€Ù…È¡½¥•Ì€ô…Ý…¥ÐÍ¡•‘Õ±¥¹œ¹¡½¥•ÍÍå¹Œ¡ÕÍ•È°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€€€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹½¹Ñ•¹Ð¡MÑ…™™A…•Ì¹ÁÁ½¥¹Ñµ•¹Ñ½É´¡¡½¥•Ì°¥¹ÁÕÐ°(€€€€€€€€€€€…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°•ÉÉ½È¹5•ÍÍ…”°‰…Í•A…Ñ èŒ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤°(€€€€€€€€€€€€‰Ñ•áÐ½¡Ñµ°ì¡…ÉÍ•ÐõÕÑ˜´àˆ°ÍÑ…ÑÕÍ½‘”è€ÐÀÀ¤ì(€€€ô(€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹I•‘¥É•Ð¡UÉ°¡Œ°€ˆ½…•¹‘„ýÉ•…‘„ôÄˆ¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…Á•Ð ˆ½¥Ñ…Ì½í¥é±½¹ô½•‘¥Ñ…Èˆ°…Íå¹Œ€¡±½¹œ¥°!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °(€€€MÑ…™™M¡•‘Õ±¥¹œÍ¡•‘Õ±¥¹œ°%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø)ì(€€€Ù…ÈÕÍ•È€ô…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ°…ÕÑ ¤ì(€€€¥˜€¡ÕÍ•È¥Ì¹Õ±°ñð€…MÑ…™™M¡•‘Õ±¥¹œ¹…¹É•…Ñ”¡ÕÍ•È¹I½±”¤¤É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(€€€Ù…È…ÁÁ½¥¹Ñµ•¹Ð€ô…Ý…¥ÐÍ¡•‘Õ±¥¹œ¹¥¹‘½É‘¥ÑÍå¹Œ¡ÕÍ•È°¥°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€¥˜€¡…ÁÁ½¥¹Ñµ•¹Ð¥Ì¹Õ±°¤É•ÑÕÉ¸I•ÍÕ±ÑÌ¹9½Ñ½Õ¹ ¤ì(€€€Ù…È¡½¥•Ì€ô…Ý…¥ÐÍ¡•‘Õ±¥¹œ¹¡½¥•ÍÍå¹Œ¡ÕÍ•È°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€Ù…È¥¹ÁÕÐ€ô¹•ÜÁÁ½¥¹Ñµ•¹Ñ%¹ÁÕÐ¡…ÁÁ½¥¹Ñµ•¹Ð¹±¥•¹Ñ%°…ÁÁ½¥¹Ñµ•¹Ð¹µÁ±½å••%°(€€€€€€€…ÁÁ½¥¹Ñµ•¹Ð¹M•ÉÙ¥•%°…ÁÁ½¥¹Ñµ•¹Ð¹…Ñ”¤ì(€€€É•ÑÕÉ¸!Ñµ°¡MÑ…™™A…•Ì¹ÁÁ½¥¹Ñµ•¹Ñ½É´¡¡½¥•Ì°¥¹ÁÕÐ°(€€€€€€€…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°…ÁÁ½¥¹Ñµ•¹Ñ%è¥°‰…Í•A…Ñ èŒ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…ÁA½ÍÐ ˆ½¥Ñ…Ì½í¥é±½¹ô½•‘¥Ñ…Èˆ°…Íå¹Œ€¡±½¹œ¥°!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °(€€€MÑ…™™M¡•‘Õ±¥¹œÍ¡•‘Õ±¥¹œ°%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø)ì(€€€¥˜€ ……Ý…¥ÐY…±¥‘½É´¡Œ°…¹Ñ¤¤¤É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ ¤ì(€€€Ù…ÈÕÍ•È€ô…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ°…ÕÑ ¤ì(€€€¥˜€¡ÕÍ•È¥Ì¹Õ±°ñð€…MÑ…™™M¡•‘Õ±¥¹œ¹…¹É•…Ñ”¡ÕÍ•È¹I½±”¤¤É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(€€€Ù…È™½É´€ô…Ý…¥ÐŒ¹I•ÅÕ•ÍÐ¹I•…‘½ÉµÍå¹Œ ¤ì(€€€Ù…È¥¹ÁÕÐ€ô¹•ÜÁÁ½¥¹Ñµ•¹Ñ%¹ÁÕÐ¡A…ÉÍ•%¡™½Éµl‰±¥•¹Ñ”‰t¹Q½MÑÉ¥¹œ ¤¤°A…ÉÍ•%¡™½Éµl‰‰…É‰•É¼‰t¹Q½MÑÉ¥¹œ ¤¤°(€€€€€€€A…ÉÍ•%¡™½Éµl‰Í•ÉÙ¥¥¼‰t¹Q½MÑÉ¥¹œ ¤¤°™½Éµl‰™•¡„‰t¹Q½MÑÉ¥¹œ ¤¤ì(€€€Ù…È¡½¥•Ì€ô…Ý…¥ÐÍ¡•‘Õ±¥¹œ¹¡½¥•ÍÍå¹Œ¡ÕÍ•È°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€ÑÉäì…Ý…¥ÐÍ¡•‘Õ±¥¹œ¹‘¥ÑÍå¹Œ¡ÕÍ•È°¥°¥¹ÁÕÐ°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ìô(€€€…Ñ €¡ÉÕµ•¹Ñá•ÁÑ¥½¸•ÉÉ½È¤(€€€ì(€€€€€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹½¹Ñ•¹Ð¡MÑ…™™A…•Ì¹ÁÁ½¥¹Ñµ•¹Ñ½É´¡¡½¥•Ì°¥¹ÁÕÐ°(€€€€€€€€€€€…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°•ÉÉ½È¹5•ÍÍ…”°¥°Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤°(€€€€€€€€€€€€‰Ñ•áÐ½¡Ñµ°ì¡…ÉÍ•ÐõÕÑ˜´àˆ°ÍÑ…ÑÕÍ½‘”è€ÐÀÀ¤ì(€€€ô(€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹I•‘¥É•Ð¡UÉ°¡Œ°€ˆ½…•¹‘„ý…ÑÕ…±¥é…‘„ôÄˆ¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…ÁA½ÍÐ ˆ½¥Ñ…Ì½í¥é±½¹ô½…¹•±…Èˆ°…Íå¹Œ€¡±½¹œ¥°!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °(€€€MÑ…™™M¡•‘Õ±¥¹œÍ¡•‘Õ±¥¹œ°%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø)ì(€€€¥˜€ ……Ý…¥ÐY…±¥‘½É´¡Œ°…¹Ñ¤¤¤É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ ¤ì(€€€Ù…ÈÕÍ•È€ô…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ°…ÕÑ ¤ì(€€€¥˜€¡ÕÍ•È¥Ì¹Õ±°ñð€…MÑ…™™M¡•‘Õ±¥¹œ¹…¹É•…Ñ”¡ÕÍ•È¹I½±”¤¤É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(€€€ÑÉäì…Ý…¥ÐÍ¡•‘Õ±¥¹œ¹…¹•±Íå¹Œ¡ÕÍ•È°¥°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ìô(€€€…Ñ €¡ÉÕµ•¹Ñá•ÁÑ¥½¸•ÉÉ½È¤(€€€ì(€€€€€€€Ù…ÈÉ½ÝÌ€ô…Ý…¥Ð…ÕÑ ¹ÁÁ½¥¹Ñµ•¹ÑÍÍå¹Œ¡ÕÍ•È°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€€€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹½¹Ñ•¹Ð¡MÑ…™™A…•Ì¹•¹‘„¡ÕÍ•È°É½ÝÌ°…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°(€€€€€€€€€€€Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”°•ÉÉ½Èè•ÉÉ½È¹5•ÍÍ…”¤°€‰Ñ•áÐ½¡Ñµ°ì¡…ÉÍ•ÐõÕÑ˜´àˆ°ÍÑ…ÑÕÍ½‘”è€ÐÀÀ¤ì(€€€ô(€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹I•‘¥É•Ð¡UÉ°¡Œ°€ˆ½…•¹‘„ý…¹•±…‘„ôÄˆ¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…ÁA½ÍÐ ˆ½¥Ñ…Ì½í¥é±½¹ô½½‰É…Èˆ°…Íå¹Œ€¡±½¹œ¥°!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °(€€€MÑ…™™M¡•‘Õ±¥¹œÍ¡•‘Õ±¥¹œ°%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø)ì(€€€¥˜€ ……Ý…¥ÐY…±¥‘½É´¡Œ°…¹Ñ¤¤¤É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ ¤ì(€€€Ù…ÈÕÍ•È€ô…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ°…ÕÑ ¤ì(€€€¥˜€¡ÕÍ•È¥Ì¹Õ±°ñð€…MÑ…™™M¡•‘Õ±¥¹œ¹…¹É•…Ñ”¡ÕÍ•È¹I½±”¤¤É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(€€€ÑÉäì…Ý…¥ÐÍ¡•‘Õ±¥¹œ¹A…åÍå¹Œ¡ÕÍ•È°¥°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ìô(€€€…Ñ €¡U¹…ÕÑ¡½É¥é•‘•ÍÍá•ÁÑ¥½¸¤ìÉ•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ìô(€€€…Ñ €¡ÉÕµ•¹Ñá•ÁÑ¥½¸•ÉÉ½È¤(€€€ì(€€€€€€€Ù…ÈÉ½ÝÌ€ô…Ý…¥Ð…ÕÑ ¹ÁÁ½¥¹Ñµ•¹ÑÍÍå¹Œ¡ÕÍ•È°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€€€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹½¹Ñ•¹Ð¡MÑ…™™A…•Ì¹•¹‘„¡ÕÍ•È°É½ÝÌ°…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°(€€€€€€€€€€€Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”°•ÉÉ½Èè•ÉÉ½È¹5•ÍÍ…”¤°€‰Ñ•áÐ½¡Ñµ°ì¡…ÉÍ•ÐõÕÑ˜´àˆ°ÍÑ…ÑÕÍ½‘”è€ÐÀÀ¤ì(€€€ô(€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹I•‘¥É•Ð¡UÉ°¡Œ°€ˆ½…•¹‘„ý½‰É…‘„ôÄˆ¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…ÁA½ÍÐ ˆ½…•¹‘„½í¥é±½¹ô½¥¹¥¥…Èˆ°…Íå¹Œ€¡±½¹œ¥°!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °(€€€MÑ…™™M¡•‘Õ±¥¹œÍ¡•‘Õ±¥¹œ°%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø(€€€…Ý…¥Ð¡…¹•M•ÉÙ¥”¡Œ°…ÕÑ °Í¡•‘Õ±¥¹œ°…¹Ñ¤°¥°™…±Í”¤¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…ÁA½ÍÐ ˆ½…•¹‘„½í¥é±½¹ô½™¥¹…±¥é…Èˆ°…Íå¹Œ€¡±½¹œ¥°!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °(€€€MÑ…™™M¡•‘Õ±¥¹œÍ¡•‘Õ±¥¹œ°%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø(€€€…Ý…¥Ð¡…¹•M•ÉÙ¥”¡Œ°…ÕÑ °Í¡•‘Õ±¥¹œ°…¹Ñ¤°¥°ÑÉÕ”¤¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…Á•Ð ˆ½±¥•¹Ñ•Ìˆ°…Íå¹Œ€¡!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °MÑ…™™±¥•¹ÑÌ±¥•¹ÑÌ¤€ôø)ì(€€€Ù…ÈÕÍ•È€ô…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ°…ÕÑ ¤ì(€€€¥˜€¡ÕÍ•È¥Ì¹Õ±°ñð€…MÑ…™™±¥•¹ÑÌ¹…¹5…¹…”¡ÕÍ•È¹I½±”¤¤É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(€€€Ù…ÈÍ•…É €ôŒ¹I•ÅÕ•ÍÐ¹EÕ•Éål‰‰ÕÍ…È‰t¹Q½MÑÉ¥¹œ ¤ì(€€€Ù…ÈÉ½ÝÌ€ô…Ý…¥Ð±¥•¹ÑÌ¹M•…É¡Íå¹Œ¡ÕÍ•È°Í•…É °Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€É•ÑÕÉ¸!Ñµ°¡MÑ…™™A…•Ì¹±¥•¹ÑÌ¡É½ÝÌ°Í•…É °Œ¹I•ÅÕ•ÍÐ¹EÕ•Éä¹½¹Ñ…¥¹Í-•ä ‰Õ…É‘…‘¼ˆ¤°Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…Á•Ð ˆ½±¥•¹Ñ•Ì½¹Õ•Ù¼ˆ°…Íå¹Œ€¡!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø)ì(€€€Ù…ÈÕÍ•È€ô…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ°…ÕÑ ¤ì(€€€¥˜€¡ÕÍ•È¥Ì¹Õ±°ñð€…MÑ…™™±¥•¹ÑÌ¹…¹5…¹…”¡ÕÍ•È¹I½±”¤¤É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(€€€É•ÑÕÉ¸!Ñµ°¡MÑ…™™A…•Ì¹±¥•¹Ñ½É´ À°¹•Ü ˆˆ°€ˆˆ°€ˆˆ¤°…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°‰…Í•A…Ñ èŒ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…ÁA½ÍÐ ˆ½±¥•¹Ñ•Ì½¹Õ•Ù¼ˆ°…Íå¹Œ€¡!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °MÑ…™™±¥•¹ÑÌ±¥•¹ÑÌ°%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø(€€€…Ý…¥ÐM…Ù•±¥•¹Ð¡Œ°…ÕÑ °±¥•¹ÑÌ°…¹Ñ¤°€À¤¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…Á•Ð ˆ½±¥•¹Ñ•Ì½í¥é±½¹ô½•‘¥Ñ…Èˆ°…Íå¹Œ€¡±½¹œ¥°!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °MÑ…™™±¥•¹ÑÌ±¥•¹ÑÌ°%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø)ì(€€€Ù…ÈÕÍ•È€ô…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ°…ÕÑ ¤ì(€€€¥˜€¡ÕÍ•È¥Ì¹Õ±°ñð€…MÑ…™™±¥•¹ÑÌ¹…¹5…¹…”¡ÕÍ•È¹I½±”¤¤É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(€€€Ù…È±¥•¹Ð€ô…Ý…¥Ð±¥•¹ÑÌ¹¥¹‘Íå¹Œ¡ÕÍ•È°¥°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€É•ÑÕÉ¸±¥•¹Ð¥Ì¹Õ±°€üI•ÍÕ±ÑÌ¹9½Ñ½Õ¹ ¤€è!Ñµ°¡MÑ…™™A…•Ì¹±¥•¹Ñ½É´¡¥°(€€€€€€€¹•Ü¡±¥•¹Ð¹9…µ”°±¥•¹Ð¹A¡½¹”°±¥•¹Ð¹µ…¥°¤°…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°‰…Í•A…Ñ èŒ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…ÁA½ÍÐ ˆ½±¥•¹Ñ•Ì½í¥é±½¹ô½•‘¥Ñ…Èˆ°…Íå¹Œ€¡±½¹œ¥°!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °MÑ…™™±¥•¹ÑÌ±¥•¹ÑÌ°%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø(€€€…Ý…¥ÐM…Ù•±¥•¹Ð¡Œ°…ÕÑ °±¥•¹ÑÌ°…¹Ñ¤°¥¤¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…ÁA½ÍÐ ˆ½Í…±¥Èˆ°…Íå¹Œ€¡!ÑÑÁ½¹Ñ•áÐŒ°%¹Ñ¥™½É•Éä…¹Ñ¤¤€ôø)ì(€€€¥˜€ ……Ý…¥ÐY…±¥‘½É´¡Œ°…¹Ñ¤¤¤É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ ¤ì(€€€…Ý…¥ÐŒ¹M¥¹=ÕÑÍå¹Œ¡½½­¥•ÕÑ¡•¹Ñ¥…Ñ¥½¹•™…Õ±ÑÌ¹ÕÑ¡•¹Ñ¥…Ñ¥½¹M¡•µ”¤ì(€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹I•‘¥É•Ð¡UÉ°¡Œ°€ˆ½•¹ÑÉ…Èˆ¤¤ì)ô¤¹I•ÅÕ¥É•ÕÑ¡½É¥é…Ñ¥½¸ ¤ì)…ÁÀ¹5…Á•Ð ˆ½‘•¹•…‘¼ˆ°€¡!ÑÑÁ½¹Ñ•áÐŒ¤€ôø½É‰¥‘‘•¸¡Œ¤¤ì)…ÁÀ¹IÕ¸ ¤ì()ÍÑ…Ñ¥Œ%I•ÍÕ±Ð!Ñµ°¡ÍÑÉ¥¹œÙ…±Õ”¤€ôøI•ÍÕ±ÑÌ¹½¹Ñ•¹Ð¡Ù…±Õ”°€‰Ñ•áÐ½¡Ñµ°ì¡…ÉÍ•ÐõÕÑ˜´àˆ¤ì)ÍÑ…Ñ¥Œ%I•ÍÕ±Ð½É‰¥‘‘•¸¡!ÑÑÁ½¹Ñ•áÐŒ¤€ôøI•ÍÕ±ÑÌ¹½¹Ñ•¹Ð¡MÑ…™™A…•Ì¹•¹¥•¡Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤°€‰Ñ•áÐ½¡Ñµ°ì¡…ÉÍ•ÐõÕÑ˜´àˆ°ÍÑ…ÑÕÍ½‘”è€ÐÀÌ¤ì)ÍÑ…Ñ¥ŒÍÑÉ¥¹œUÉ°¡!ÑÑÁ½¹Ñ•áÐŒ°ÍÑÉ¥¹œÁ…Ñ ¤€ôøŒ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”€¬Á…Ñ ì)ÍÑ…Ñ¥Œ±½¹œA…ÉÍ•%¡ÍÑÉ¥¹œÙ…±Õ”¤€ôø±½¹œ¹QÉåA…ÉÍ”¡Ù…±Õ”°½ÕÐÙ…È¥¤€ü¥€è€Àì)ÍÑ…Ñ¥Œ…Íå¹ŒQ…Í¬ñMÑ…™™%‘•¹Ñ¥ÑäüøÕÉÉ•¹ÑMÑ…™˜¡!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ ¤€ôø(€€€±½¹œ¹QÉåA…ÉÍ”¡Œ¹UÍ•È¹¥¹‘¥ÉÍÑY…±Õ”¡±…¥µQåÁ•Ì¹9…µ•%‘•¹Ñ¥™¥•È¤°½ÕÐÙ…È¥¤(€€€€€€€€ü…Ý…¥Ð…ÕÑ ¹ÕÉÉ•¹ÑÍå¹Œ¡¥°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤€è¹Õ±°ì)ÍÑ…Ñ¥Œ…Íå¹ŒQ…Í¬ñ%I•ÍÕ±ÐøM…Ù•±¥•¹Ð¡!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °MÑ…™™±¥•¹ÑÌ±¥•¹ÑÌ°%¹Ñ¥™½É•Éä…¹Ñ¤°±½¹œ¥¤)ì(€€€¥˜€ ……Ý…¥ÐY…±¥‘½É´¡Œ°…¹Ñ¤¤¤É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ ¤ì(€€€Ù…ÈÕÍ•È€ô…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ°…ÕÑ ¤ì(€€€¥˜€¡ÕÍ•È¥Ì¹Õ±°ñð€…MÑ…™™±¥•¹ÑÌ¹…¹5…¹…”¡ÕÍ•È¹I½±”¤¤É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(€€€Ù…È™½É´€ô…Ý…¥ÐŒ¹I•ÅÕ•ÍÐ¹I•…‘½ÉµÍå¹Œ ¤ì(€€€Ù…È¥¹ÁÕÐ€ô¹•Ü±¥•¹Ñ%¹ÁÕÐ¡™½Éµl‰¹½µ‰É”‰t¹Q½MÑÉ¥¹œ ¤°™½Éµl‰Ñ•±•™½¹¼‰t¹Q½MÑÉ¥¹œ ¤°™½Éµl‰½ÉÉ•¼‰t¹Q½MÑÉ¥¹œ ¤¤ì(€€€ÑÉäì…Ý…¥Ð±¥•¹ÑÌ¹M…Ù•Íå¹Œ¡ÕÍ•È°¥°¥¹ÁÕÐ°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ìô(€€€…Ñ €¡ÉÕµ•¹Ñá•ÁÑ¥½¸”¤(€€€ì(€€€€€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹½¹Ñ•¹Ð¡MÑ…™™A…•Ì¹±¥•¹Ñ½É´¡¥°¥¹ÁÕÐ°(€€€€€€€€€€€…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°”¹5•ÍÍ…”°Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”¤°€‰Ñ•áÐ½¡Ñµ°ì¡…ÉÍ•ÐõÕÑ˜´àˆ°ÍÑ…ÑÕÍ½‘”è€ÐÀÀ¤ì(€€€ô(€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹I•‘¥É•Ð¡UÉ°¡Œ°€ˆ½±¥•¹Ñ•ÌýÕ…É‘…‘¼ôÄˆ¤¤ì)ô)ÍÑ…Ñ¥Œ…Íå¹ŒQ…Í¬ñ%I•ÍÕ±Ðø¡…¹•M•ÉÙ¥”¡!ÑÑÁ½¹Ñ•áÐŒ°MÑ…™™ÕÑ …ÕÑ °MÑ…™™M¡•‘Õ±¥¹œÍ¡•‘Õ±¥¹œ°(€€€%¹Ñ¥™½É•Éä…¹Ñ¤°±½¹œ¥°‰½½°½µÁ±•Ñ”¤)ì(€€€¥˜€ ……Ý…¥ÐY…±¥‘½É´¡Œ°…¹Ñ¤¤¤É•ÑÕÉ¸I•ÍÕ±ÑÌ¹	…‘I•ÅÕ•ÍÐ ¤ì(€€€Ù…ÈÕÍ•È€ô…Ý…¥ÐÕÉÉ•¹ÑMÑ…™˜¡Œ°…ÕÑ ¤ì(€€€¥˜€¡ÕÍ•È¥Ì¹Õ±°¤É•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ì(€€€ÑÉäì…Ý…¥ÐÍ¡•‘Õ±¥¹œ¹¡…¹•M•ÉÙ¥•MÑ…Ñ•Íå¹Œ¡ÕÍ•È°¥°½µÁ±•Ñ”°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ìô(€€€…Ñ €¡U¹…ÕÑ¡½É¥é•‘•ÍÍá•ÁÑ¥½¸¤ìÉ•ÑÕÉ¸½É‰¥‘‘•¸¡Œ¤ìô(€€€…Ñ €¡ÉÕµ•¹Ñá•ÁÑ¥½¸•ÉÉ½È¤(€€€ì(€€€€€€€Ù…ÈÉ½ÝÌ€ô…Ý…¥Ð…ÕÑ ¹ÁÁ½¥¹Ñµ•¹ÑÍÍå¹Œ¡ÕÍ•È°Œ¹I•ÅÕ•ÍÑ‰½ÉÑ•¤ì(€€€€€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹½¹Ñ•¹Ð¡MÑ…™™A…•Ì¹•¹‘„¡ÕÍ•È°É½ÝÌ°…¹Ñ¤¹•Ñ¹‘MÑ½É•Q½­•¹Ì¡Œ¤¹I•ÅÕ•ÍÑQ½­•¸„°(€€€€€€€€€€€Œ¹I•ÅÕ•ÍÐ¹A…Ñ¡	…Í”¹Y…±Õ”°•ÉÉ½Èè•ÉÉ½È¹5•ÍÍ…”¤°€‰Ñ•áÐ½¡Ñµ°ì¡…ÉÍ•ÐõÕÑ˜´àˆ°ÍÑ…ÑÕÍ½‘”è€ÐÀÀ¤ì(€€€ô(€€€É•ÑÕÉ¸I•ÍÕ±ÑÌ¹I•‘¥É•Ð¡UÉ°¡Œ°€ˆ½…•¹‘„ˆ¤¤ì)ô)ÍÑ…Ñ¥Œ…Íå¹ŒQ…Í¬ñ‰½½°øY…±¥‘½É´¡!ÑÑÁ½¹Ñ•áÐŒ°%¹Ñ¥™½É•Éä…¹Ñ¤¤)ì(€€€ÑÉäì…Ý…¥Ð…¹Ñ¤¹Y…±¥‘…Ñ•I•ÅÕ•ÍÑÍå¹Œ¡Œ¤ìÉ•ÑÕÉ¸ÑÉÕ”ìô(€€€…Ñ €¡¹Ñ¥™½É•ÉåY…±¥‘…Ñ¥½¹á•ÁÑ¥½¸¤ìÉ•ÑÕÉ¸™…±Í”ìô)ô)ÁÕ‰±¥ŒÁ…ÉÑ¥…°±…ÍÌAÉ½É…´ìô

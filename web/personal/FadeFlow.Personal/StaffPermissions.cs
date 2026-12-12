@@ -1,53 +1,1 @@
-[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
-namespace FadeFlow.Personal;
-
-/// <summary>
-/// Central policy for the staff portal. UI navigation and server-side services
-/// must use the same policy so hidden links are never the only access control.
-/// </summary>
-public static class StaffPermissions
-{
-    public static bool CanViewReport(string role, string kind) => kind switch
-    {
-        "Citas" => StaffRoles.IsKnown(role),
-        "Comisiones" => role is StaffRoles.Administrador or StaffRoles.Barbero,
-        "Ventas" or "Caja" => role is StaffRoles.Administrador or StaffRoles.Encargado,
-        "Inventario" => role is StaffRoles.Administrador or StaffRoles.Encargado,
-        _ => false
-    };
-
-    public static bool CanManageInventory(string role) =>
-        role is StaffRoles.Administrador or StaffRoles.Encargado;
-
-    public static bool CanChangeCriticalSettings(string role) =>
-        role == StaffRoles.Administrador;
-
-    public static bool CanRecordService(string role) =>
-        role is StaffRoles.Administrador or StaffRoles.Barbero;
-
-    public static string DisplayRole(string role) => role switch
-    {
-        StaffRoles.Administrador => "Administrador",
-        StaffRoles.Encargado => "Encargado",
-        StaffRoles.Recepcionista => "Recepcionista",
-        StaffRoles.Barbero => "Barbero",
-        _ => "Sin rol vÃ¡lido"
-    };
-
-    public static (string Summary, string Restriction) HomeScope(string role) => role switch
-    {
-        StaffRoles.Administrador => (
-            "Acceso a agenda, clientes, usuarios, caja, ventas, combos y reportes globales.",
-            "La configuraciÃ³n global y los mÃ³dulos aÃºn no disponibles en el portal se completarÃ¡n en los siguientes pasos."),
-        StaffRoles.Encargado => (
-            "OperaciÃ³n diaria: agenda, clientes, supervisiÃ³n de usuarios, caja, ventas, combos y reportes del dÃ­a.",
-            "No puede administrar cuentas de Administrador ni cambiar la configuraciÃ³n crÃ­tica."),
-        StaffRoles.Recepcionista => (
-            "Agenda, clientes, cobros, caja, ventas y combos; consulta reportes operativos de citas.",
-            "Sin acceso a usuarios, inventario ni reportes financieros globales."),
-        StaffRoles.Barbero => (
-            "Su agenda asignada, registro de atenciÃ³n e historial y comisiones propios.",
-            "Sin acceso a clientes, caja, ventas, inventario, usuarios ni datos de otros barberos."),
-        _ => ("Acceso restringido.", "Solicita al Administrador que revise tu cuenta.")
-    };
-}
+ßY„E‘Òk-j»!ŠškŠ{T×«iÛ¦n×«š)Ú•11Û¦m¹…µ•ÍÁ…”…‘•±½Ü¹A•ÉÍ½¹…°ì((¼¼¼€ñÍÕµµ…Éäø(¼¼¼•¹ÑÉ…°Á½±¥ä™½ÈÑ¡”ÍÑ…™˜Á½ÉÑ…°¸U$¹…Ù¥…Ñ¥½¸…¹Í•ÉÙ•ÈµÍ¥‘”Í•ÉÙ¥•Ì(¼¼¼µÕÍÐÕÍ”Ñ¡”Í…µ”Á½±¥äÍ¼¡¥‘‘•¸±¥¹­Ì…É”¹•Ù•ÈÑ¡”½¹±ä…•ÍÌ½¹ÑÉ½°¸(¼¼¼€ð½ÍÕµµ…Éäø)ÁÕ‰±¥ŒÍÑ…Ñ¥Œ±…ÍÌMÑ…™™A•Éµ¥ÍÍ¥½¹Ì)ì(€€€ÁÕ‰±¥ŒÍÑ…Ñ¥Œ‰½½°…¹Y¥•ÝI•Á½ÉÐ¡ÍÑÉ¥¹œÉ½±”°ÍÑÉ¥¹œ­¥¹¤€ôø­¥¹ÍÝ¥Ñ (€€€ì(€€€€€€€€‰¥Ñ…Ìˆ€ôøMÑ…™™I½±•Ì¹%Í-¹½Ý¸¡É½±”¤°(€€€€€€€€‰½µ¥Í¥½¹•Ìˆ€ôøÉ½±”¥ÌMÑ…™™I½±•Ì¹‘µ¥¹¥ÍÑÉ…‘½È½ÈMÑ…™™I½±•Ì¹	…É‰•É¼°(€€€€€€€€‰Y•¹Ñ…Ìˆ½È€‰…©„ˆ€ôøÉ½±”¥ÌMÑ…™™I½±•Ì¹‘µ¥¹¥ÍÑÉ…‘½È½ÈMÑ…™™I½±•Ì¹¹…É…‘¼°(€€€€€€€€‰%¹Ù•¹Ñ…É¥¼ˆ€ôøÉ½±”¥ÌMÑ…™™I½±•Ì¹‘µ¥¹¥ÍÑÉ…‘½È½ÈMÑ…™™I½±•Ì¹¹…É…‘¼°(€€€€€€€|€ôø™…±Í”(€€€ôì((€€€ÁÕ‰±¥ŒÍÑ…Ñ¥Œ‰½½°…¹5…¹…•%¹Ù•¹Ñ½Éä¡ÍÑÉ¥¹œÉ½±”¤€ôø(€€€€€€€É½±”¥ÌMÑ…™™I½±•Ì¹‘µ¥¹¥ÍÑÉ…‘½È½ÈMÑ…™™I½±•Ì¹¹…É…‘¼ì((€€€ÁÕ‰±¥ŒÍÑ…Ñ¥Œ‰½½°…¹¡…¹•É¥Ñ¥…±M•ÑÑ¥¹Ì¡ÍÑÉ¥¹œÉ½±”¤€ôø(€€€€€€€É½±”€ôôMÑ…™™I½±•Ì¹‘µ¥¹¥ÍÑÉ…‘½Èì((€€€ÁÕ‰±¥ŒÍÑ…Ñ¥Œ‰½½°…¹I•½É‘M•ÉÙ¥”¡ÍÑÉ¥¹œÉ½±”¤€ôø(€€€€€€€É½±”¥ÌMÑ…™™I½±•Ì¹‘µ¥¹¥ÍÑÉ…‘½È½ÈMÑ…™™I½±•Ì¹	…É‰•É¼ì((€€€ÁÕ‰±¥ŒÍÑ…Ñ¥ŒÍÑÉ¥¹œ¥ÍÁ±…åI½±”¡ÍÑÉ¥¹œÉ½±”¤€ôøÉ½±”ÍÝ¥Ñ (€€€ì(€€€€€€€MÑ…™™I½±•Ì¹‘µ¥¹¥ÍÑÉ…‘½È€ôø€‰‘µ¥¹¥ÍÑÉ…‘½Èˆ°(€€€€€€€MÑ…™™I½±•Ì¹¹…É…‘¼€ôø€‰¹…É…‘¼ˆ°(€€€€€€€MÑ…™™I½±•Ì¹I••Á¥½¹¥ÍÑ„€ôø€‰I••Á¥½¹¥ÍÑ„ˆ°(€€€€€€€MÑ…™™I½±•Ì¹	…É‰•É¼€ôø€‰	…É‰•É¼ˆ°(€€€€€€€|€ôø€‰M¥¸É½°Û…±¥‘¼ˆ(€€€ôì((€€€ÁÕ‰±¥ŒÍÑ…Ñ¥Œ€¡ÍÑÉ¥¹œMÕµµ…Éä°ÍÑÉ¥¹œI•ÍÑÉ¥Ñ¥½¸¤!½µ•M½Á”¡ÍÑÉ¥¹œÉ½±”¤€ôøÉ½±”ÍÝ¥Ñ (€€€ì(€€€€€€€MÑ…™™I½±•Ì¹‘µ¥¹¥ÍÑÉ…‘½È€ôø€ (€€€€€€€€€€€€‰•Í¼„…•¹‘„°±¥•¹Ñ•Ì°ÕÍÕ…É¥½Ì°…©„°Ù•¹Ñ…Ì°½µ‰½ÌäÉ•Á½ÉÑ•Ì±½‰…±•Ì¸ˆ°(€€€€€€€€€€€€‰1„½¹™¥ÕÉ…§Í¸±½‰…°ä±½Ì·Í‘Õ±½Ì‡é¸¹¼‘¥ÍÁ½¹¥‰±•Ì•¸•°Á½ÉÑ…°Í”½µÁ±•Ñ…Ë…¸•¸±½ÌÍ¥Õ¥•¹Ñ•ÌÁ…Í½Ì¸ˆ¤°(€€€€€€€MÑ…™™I½±•Ì¹¹…É…‘¼€ôø€ (€€€€€€€€€€€€‰=Á•É…§Í¸‘¥…É¥„è…•¹‘„°±¥•¹Ñ•Ì°ÍÕÁ•ÉÙ¥Í§Í¸‘”ÕÍÕ…É¥½Ì°…©„°Ù•¹Ñ…Ì°½µ‰½ÌäÉ•Á½ÉÑ•Ì‘•°“µ„¸ˆ°(€€€€€€€€€€€€‰9¼ÁÕ•‘”…‘µ¥¹¥ÍÑÉ…ÈÕ•¹Ñ…Ì‘”‘µ¥¹¥ÍÑÉ…‘½È¹¤…µ‰¥…È±„½¹™¥ÕÉ…§Í¸ËµÑ¥„¸ˆ¤°(€€€€€€€MÑ…™™I½±•Ì¹I••Á¥½¹¥ÍÑ„€ôø€ (€€€€€€€€€€€€‰•¹‘„°±¥•¹Ñ•Ì°½‰É½Ì°…©„°Ù•¹Ñ…Ìä½µ‰½Ìì½¹ÍÕ±Ñ„É•Á½ÉÑ•Ì½Á•É…Ñ¥Ù½Ì‘”¥Ñ…Ì¸ˆ°(€€€€€€€€€€€€‰M¥¸…•Í¼„ÕÍÕ…É¥½Ì°¥¹Ù•¹Ñ…É¥¼¹¤É•Á½ÉÑ•Ì™¥¹…¹¥•É½Ì±½‰…±•Ì¸ˆ¤°(€€€€€€€MÑ…™™I½±•Ì¹	…É‰•É¼€ôø€ (€€€€€€€€€€€€‰MÔ…•¹‘„…Í¥¹…‘„°É•¥ÍÑÉ¼‘”…Ñ•¹§Í¸”¡¥ÍÑ½É¥…°ä½µ¥Í¥½¹•ÌÁÉ½Á¥½Ì¸ˆ°(€€€€€€€€€€€€‰M¥¸…•Í¼„±¥•¹Ñ•Ì°…©„°Ù•¹Ñ…Ì°¥¹Ù•¹Ñ…É¥¼°ÕÍÕ…É¥½Ì¹¤‘…Ñ½Ì‘”½ÑÉ½Ì‰…É‰•É½Ì¸ˆ¤°(€€€€€€€|€ôø€ ‰•Í¼É•ÍÑÉ¥¹¥‘¼¸ˆ°€‰M½±¥¥Ñ„…°‘µ¥¹¥ÍÑÉ…‘½ÈÅÕ”É•Ù¥Í”ÑÔÕ•¹Ñ„¸ˆ¤(€€€ôì)ô(

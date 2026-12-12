@@ -1,320 +1,1 @@
-[[31mERROR[0m] - (starship::print): Under a 'dumb' terminal (TERM=dumb).
-using System.Globalization;
-using MySqlConnector;
-
-namespace FadeFlow.Personal;
-
-public sealed record ScheduleOption(long Id, string Name);
-public sealed record AppointmentInput(long ClientId, long EmployeeId, long ServiceId, string Date);
-public sealed record AppointmentChoices(IReadOnlyList<ScheduleOption> Clients,
-    IReadOnlyList<ScheduleOption> Employees, IReadOnlyList<ScheduleOption> Services);
-public sealed record StaffAppointmentEdit(long Id, long ClientId, long EmployeeId, long ServiceId, string Date);
-
-public sealed class StaffScheduling(StaffAuth auth)
-{
-    public static bool CanCreate(string role) => role is StaffRoles.Administrador
-        or StaffRoles.Encargado or StaffRoles.Recepcionista;
-
-    public async Task<AppointmentChoices> ChoicesAsync(StaffIdentity user, CancellationToken ct)
-    {
-        RequireCreate(user);
-        await using var connection = new MySqlConnection(auth.ConnectionString);
-        await connection.OpenAsync(ct);
-        return new(await Options(connection, "SELECT id,nombre FROM clientes WHERE activo=1 ORDER BY nombre,id", ct),
-            await Options(connection, "SELECT id,nombre FROM empleados ORDER BY nombre,id", ct),
-            await Options(connection, "SELECT id,nombre FROM servicios WHERE activo=1 ORDER BY nombre,id", ct));
-    }
-
-    public async Task<long> CreateAsync(StaffIdentity user, AppointmentInput input, CancellationToken ct)
-        => await SaveAsync(user, 0, input, ct);
-
-    public async Task<long> EditAsync(StaffIdentity user, long id, AppointmentInput input, CancellationToken ct)
-    {
-        if (id <= 0) throw new ArgumentException("Cita inexistente.");
-        return await SaveAsync(user, id, input, ct);
-    }
-
-    public async Task<StaffAppointmentEdit?> FindForEditAsync(StaffIdentity user, long id, CancellationToken ct)
-    {
-        RequireCreate(user);
-        if (id <= 0) return null;
-        await using var connection = new MySqlConnection(auth.ConnectionString);
-        await connection.OpenAsync(ct);
-        await using var command = new MySqlCommand(
-            "SELECT id,cliente_id,empleado_id,servicio_id,fecha FROM citas "
-            + "WHERE id=@id AND estado='PENDIENTE' AND inicio_servicio IS NULL", connection);
-        command.Parameters.AddWithValue("@id", id);
-        await using var reader = await command.ExecuteReaderAsync(ct);
-        if (!await reader.ReadAsync(ct)) return null;
-        return new(reader.GetInt64("id"), reader.GetInt64("cliente_id"), reader.GetInt64("empleado_id"),
-            reader.GetInt64("servicio_id"), reader.GetDateTime("fecha").ToString("yyyy-MM-ddTHH:mm",
-                CultureInfo.InvariantCulture));
-    }
-
-    private async Task<long> SaveAsync(StaffIdentity user, long id, AppointmentInput input, CancellationToken ct)
-    {
-        RequireCreate(user);
-        bool creating = id == 0;
-        if (input.ClientId <= 0 || input.EmployeeId <= 0 || input.ServiceId <= 0)
-            throw new ArgumentException("Seleccione cliente, barbero y servicio.");
-        if (!DateTime.TryParseExact(input.Date, "yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out var date) || date <= BusinessNow())
-            throw new ArgumentException("Use una fecha y hora futuras.");
-
-        await using var connection = new MySqlConnection(auth.ConnectionString);
-        await connection.OpenAsync(ct);
-        await using var tx = await connection.BeginTransactionAsync(ct);
-        if (id > 0)
-        {
-            await using var current = new MySqlCommand(
-                "SELECT id FROM citas WHERE id=@id AND estado='PENDIENTE' AND inicio_servicio IS NULL FOR UPDATE",
-                connection, tx);
-            current.Parameters.AddWithValue("@id", id);
-            if (await current.ExecuteScalarAsync(ct) is null)
-                throw new ArgumentException("Solo se editan citas pendientes que aÃºn no iniciaron.");
-        }
-        if (await Scalar(connection, tx, "SELECT id FROM empleados WHERE id=@employee FOR UPDATE", ct,
-                ("@employee", input.EmployeeId)) is null)
-            throw new ArgumentException("Barbero inexistente.");
-        if (await Scalar(connection, tx, "SELECT id FROM clientes WHERE id=@client AND activo=1 FOR UPDATE", ct,
-                ("@client", input.ClientId)) is null)
-            throw new ArgumentException("Cliente inactivo o inexistente.");
-
-        decimal price;
-        int minutes;
-        await using (var service = new MySqlCommand(
-            "SELECT precio,duracion_minutos FROM servicios WHERE id=@service AND activo=1", connection, tx))
-        {
-            service.Parameters.AddWithValue("@service", input.ServiceId);
-            await using var reader = await service.ExecuteReaderAsync(ct);
-            if (!await reader.ReadAsync(ct)) throw new ArgumentException("Servicio inexistente.");
-            price = reader.GetDecimal("precio");
-            minutes = reader.GetInt32("duracion_minutos");
-        }
-        var end = date.AddMinutes(minutes);
-        if (end.Date != date.Date) throw new ArgumentException("La cita debe terminar el mismo dÃ­a.");
-        int weekday = date.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)date.DayOfWeek;
-        if (await Scalar(connection, tx,
-                "SELECT id FROM horarios_trabajo WHERE empleado_id=@employee AND dia_semana=@weekday "
-                + "AND hora_inicio<=@start AND hora_fin>=@end LIMIT 1", ct,
-                ("@employee", input.EmployeeId), ("@weekday", weekday),
-                ("@start", date.TimeOfDay), ("@end", end.TimeOfDay)) is null)
-            throw new ArgumentException("La hora estÃ¡ fuera del horario del barbero.");
-        if (await Scalar(connection, tx,
-                "SELECT id FROM citas WHERE id<>@id AND estado<>'CANCELADA' "
-                + "AND (empleado_id=@employee OR cliente_id=@client) "
-                + "AND fecha<@end AND TIMESTAMPADD(MINUTE,duracion_acordada,fecha)>@start LIMIT 1", ct,
-                ("@id", id),
-                ("@employee", input.EmployeeId), ("@client", input.ClientId),
-                ("@end", end), ("@start", date)) is not null)
-            throw new ArgumentException("Cliente o barbero ocupado en ese intervalo.");
-        var agenda = await Scalar(connection, tx, "SELECT id FROM agendas WHERE empleado_id=@employee", ct,
-            ("@employee", input.EmployeeId));
-        if (agenda is null) throw new ArgumentException("El barbero no tiene agenda configurada.");
-
-        if (id == 0)
-        {
-            await using var insert = new MySqlCommand(
-                "INSERT INTO citas(cliente_id,empleado_id,servicio_id,agenda_id,fecha,precio_acordado,duracion_acordada) "
-                + "VALUES (@client,@employee,@service,@agenda,@date,@price,@minutes)", connection, tx);
-            Add(insert, ("@client", input.ClientId), ("@employee", input.EmployeeId),
-                ("@service", input.ServiceId), ("@agenda", agenda), ("@date", date),
-                ("@price", price), ("@minutes", minutes));
-            await insert.ExecuteNonQueryAsync(ct);
-            id = insert.LastInsertedId;
-        }
-        else
-        {
-            await using var update = new MySqlCommand(
-                "UPDATE citas SET cliente_id=@client,empleado_id=@employee,servicio_id=@service,"
-                + "agenda_id=@agenda,fecha=@date,precio_acordado=@price,duracion_acordada=@minutes "
-                + "WHERE id=@id AND estado='PENDIENTE' AND inicio_servicio IS NULL", connection, tx);
-            Add(update, ("@client", input.ClientId), ("@employee", input.EmployeeId),
-                ("@service", input.ServiceId), ("@agenda", agenda), ("@date", date),
-                ("@price", price), ("@minutes", minutes), ("@id", id));
-            if (await update.ExecuteNonQueryAsync(ct) != 1)
-                throw new ArgumentException("La cita cambiÃ³ y ya no se puede editar.");
-        }
-        await Audit(connection, tx, user.Id, creating ? "CITA_CREADA" : "CITA_EDITADA", id, ct);
-        await tx.CommitAsync(ct);
-        return id;
-    }
-
-    public async Task CancelAsync(StaffIdentity user, long id, CancellationToken ct)
-    {
-        RequireCreate(user);
-        if (id <= 0) throw new ArgumentException("Cita inexistente.");
-        await using var connection = new MySqlConnection(auth.ConnectionString);
-        await connection.OpenAsync(ct);
-        await using var tx = await connection.BeginTransactionAsync(ct);
-        await using var command = new MySqlCommand(
-            "SELECT id FROM citas WHERE id=@id AND estado='PENDIENTE' AND inicio_servicio IS NULL FOR UPDATE",
-            connection, tx);
-        command.Parameters.AddWithValue("@id", id);
-        if (await command.ExecuteScalarAsync(ct) is null)
-            throw new ArgumentException("Solo se cancelan citas pendientes que aÃºn no iniciaron.");
-        await Execute(connection, tx,
-            "UPDATE citas SET estado='CANCELADA' WHERE id=@id AND estado='PENDIENTE' AND inicio_servicio IS NULL",
-            ct, ("@id", id));
-        await Execute(connection, tx,
-            "UPDATE turnos SET estado='CANCELADO' WHERE cita_id=@id AND estado IN ('EN_ESPERA','EN_CURSO')",
-            ct, ("@id", id));
-        await Audit(connection, tx, user.Id, "CITA_CANCELADA", id, ct);
-        await tx.CommitAsync(ct);
-    }
-
-    public async Task PayAsync(StaffIdentity user, long id, CancellationToken ct)
-    {
-        RequireCreate(user);
-        if (id <= 0) throw new ArgumentException("Cita inexistente.");
-        await using var connection = new MySqlConnection(auth.ConnectionString);
-        await connection.OpenAsync(ct);
-        await using var tx = await connection.BeginTransactionAsync(ct);
-        var box = await Scalar(connection, tx,
-            "SELECT id FROM cajas WHERE usuario_id=@user AND cierre IS NULL FOR UPDATE", ct, ("@user", user.Id));
-        if (box is null) throw new ArgumentException("Abra su caja desde FadeFlow de escritorio antes de cobrar.");
-        long client, employee, serviceId;
-        decimal amount;
-        await using (var command = new MySqlCommand(
-            "SELECT cliente_id,empleado_id,servicio_id,precio_acordado FROM citas WHERE id=@id AND estado='COMPLETADA' FOR UPDATE",
-            connection, tx))
-        {
-            command.Parameters.AddWithValue("@id", id);
-            await using var reader = await command.ExecuteReaderAsync(ct);
-            if (!await reader.ReadAsync(ct)) throw new ArgumentException("Complete la cita antes de cobrar.");
-            client = reader.GetInt64("cliente_id"); employee = reader.GetInt64("empleado_id");
-            serviceId = reader.GetInt64("servicio_id"); amount = reader.GetDecimal("precio_acordado");
-        }
-        if (await Scalar(connection, tx, "SELECT id FROM pagos WHERE cita_id=@id", ct, ("@id", id)) is not null)
-            throw new ArgumentException("La cita ya fue pagada.");
-        await Scalar(connection, tx, "SELECT id FROM empleados WHERE id=@employee FOR UPDATE", ct,
-            ("@employee", employee));
-        decimal percent = 0;
-        await using (var command = new MySqlCommand(
-            "SELECT porcentaje FROM comision_por_barbero WHERE empleado_id=@employee", connection, tx))
-        {
-            command.Parameters.AddWithValue("@employee", employee);
-            var result = await command.ExecuteScalarAsync(ct);
-            if (result is not null and not DBNull) percent = Convert.ToDecimal(result, CultureInfo.InvariantCulture);
-        }
-        var now = BusinessNow();
-        var commission = amount * percent / 100m;
-        await using var payment = new MySqlCommand("INSERT INTO pagos(cita_id,monto,fecha) VALUES (@id,@amount,@now)", connection, tx);
-        Add(payment, ("@id", id), ("@amount", amount), ("@now", now)); await payment.ExecuteNonQueryAsync(ct);
-        var paymentId = payment.LastInsertedId;
-        await Execute(connection, tx, "INSERT INTO comisiones(pago_id,empleado_id,base,porcentaje,importe,fecha) VALUES (@pago,@employee,@amount,@percent,@commission,@now)", ct,
-            ("@pago", paymentId), ("@employee", employee), ("@amount", amount), ("@percent", percent), ("@commission", commission), ("@now", now));
-        await using var invoice = new MySqlCommand("INSERT INTO facturas(numero,cliente_id,fecha_emision,estado) VALUES (@number,@client,@now,'EMITIDA')", connection, tx);
-        Add(invoice, ("@number", "F-" + Guid.NewGuid().ToString("N")[..12]), ("@client", client), ("@now", now));
-        await invoice.ExecuteNonQueryAsync(ct);
-        await Execute(connection, tx, "INSERT INTO detalles_factura(factura_id,cita_id,descripcion_servicio,importe) VALUES (@invoice,@id,(SELECT nombre FROM servicios WHERE id=@service),@amount)", ct,
-            ("@invoice", invoice.LastInsertedId), ("@id", id), ("@service", serviceId), ("@amount", amount));
-        await Execute(connection, tx, "INSERT INTO movimientos_caja(caja_id,usuario_id,cita_id,importe,concepto,metodo) VALUES (@box,@user,@id,@amount,'COBRO_CITA','EFECTIVO')", ct,
-            ("@box", box.Value), ("@user", user.Id), ("@id", id), ("@amount", amount));
-        int points = (int)decimal.Floor(amount / 100m);
-        await Execute(connection, tx, "INSERT INTO puntos(cliente_id,cita_id,valor,concepto) VALUES (@client,@id,@points,'SERVICIO')", ct,
-            ("@client", client), ("@id", id), ("@points", points));
-        await Audit(connection, tx, user.Id, "COBRO_CITA", id, ct);
-        await tx.CommitAsync(ct);
-    }
-
-    public async Task ChangeServiceStateAsync(StaffIdentity user, long id, bool complete, CancellationToken ct)
-    {
-        if (!StaffPermissions.CanRecordService(user.Role)) throw new UnauthorizedAccessException();
-        if (id <= 0) throw new ArgumentException("Cita inexistente.");
-        await using var connection = new MySqlConnection(auth.ConnectionString);
-        await connection.OpenAsync(ct);
-        await using var tx = await connection.BeginTransactionAsync(ct);
-        var employee = await Scalar(connection, tx, "SELECT empleado_id FROM citas WHERE id=@id", ct, ("@id", id));
-        if (employee is null) throw new ArgumentException("Cita inexistente.");
-        await Scalar(connection, tx, "SELECT id FROM empleados WHERE id=@employee FOR UPDATE", ct,
-            ("@employee", employee));
-        long assigned;
-        string status;
-        DateTime? started;
-        await using (var command = new MySqlCommand(
-            "SELECT empleado_id,estado,inicio_servicio FROM citas WHERE id=@id FOR UPDATE", connection, tx))
-        {
-            command.Parameters.AddWithValue("@id", id);
-            await using var reader = await command.ExecuteReaderAsync(ct);
-            if (!await reader.ReadAsync(ct)) throw new ArgumentException("Cita inexistente.");
-            assigned = reader.GetInt64("empleado_id");
-            status = reader.GetString("estado");
-            int ordinal = reader.GetOrdinal("inicio_servicio");
-            started = reader.IsDBNull(ordinal) ? null : reader.GetDateTime(ordinal);
-        }
-        if (assigned != employee) throw new InvalidOperationException("La cita cambiÃ³ durante la operaciÃ³n.");
-        if (user.Role == StaffRoles.Barbero && assigned != user.EmployeeId)
-            throw new UnauthorizedAccessException("Solo puede atender sus propias citas.");
-        if (status != "PENDIENTE") throw new ArgumentException("La cita ya no estÃ¡ pendiente.");
-        if (complete && started is null) throw new ArgumentException("Inicie la atenciÃ³n antes de finalizarla.");
-        if (!complete && started is not null) throw new ArgumentException("La atenciÃ³n ya comenzÃ³.");
-
-        if (!complete)
-        {
-            if (await Scalar(connection, tx,
-                    "SELECT id FROM citas WHERE empleado_id=@employee AND id<>@id AND estado='PENDIENTE' "
-                    + "AND inicio_servicio IS NOT NULL LIMIT 1", ct,
-                    ("@employee", employee), ("@id", id)) is not null)
-                throw new ArgumentException("El barbero ya tiene una atenciÃ³n en curso.");
-            if (await Scalar(connection, tx,
-                    "SELECT id FROM ventas_combo_servicios WHERE empleado_id=@employee AND estado='EN_CURSO' LIMIT 1", ct,
-                    ("@employee", employee)) is not null)
-                throw new ArgumentException("El barbero ya tiene una atenciÃ³n de combo en curso.");
-            await Execute(connection, tx, "UPDATE citas SET inicio_servicio=@now WHERE id=@id", ct,
-                ("@now", BusinessNow()), ("@id", id));
-            await Execute(connection, tx,
-                "UPDATE turnos SET estado='EN_CURSO' WHERE cita_id=@id AND estado='EN_ESPERA'", ct, ("@id", id));
-            await Audit(connection, tx, user.Id, "CITA_INICIADA", id, ct);
-        }
-        else
-        {
-            await Execute(connection, tx,
-                "UPDATE citas SET estado='COMPLETADA',fin_servicio=@now WHERE id=@id", ct,
-                ("@now", BusinessNow()), ("@id", id));
-            await Execute(connection, tx,
-                "UPDATE turnos SET estado='COMPLETADO' WHERE cita_id=@id AND estado IN ('EN_ESPERA','EN_CURSO')", ct,
-                ("@id", id));
-            await Audit(connection, tx, user.Id, "CITA_COMPLETADA", id, ct);
-        }
-        await tx.CommitAsync(ct);
-    }
-
-    private static DateTime BusinessNow() => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow,
-        TimeZoneInfo.FindSystemTimeZoneById("America/Santo_Domingo"));
-    private static void RequireCreate(StaffIdentity user)
-    {
-        if (!CanCreate(user.Role)) throw new UnauthorizedAccessException("OperaciÃ³n no permitida.");
-    }
-    private static async Task<IReadOnlyList<ScheduleOption>> Options(MySqlConnection connection, string sql, CancellationToken ct)
-    {
-        await using var command = new MySqlCommand(sql, connection);
-        await using var reader = await command.ExecuteReaderAsync(ct);
-        var rows = new List<ScheduleOption>();
-        while (await reader.ReadAsync(ct)) rows.Add(new(reader.GetInt64("id"), reader.GetString("nombre")));
-        return rows;
-    }
-    private static void Add(MySqlCommand command, params (string Name, object Value)[] values)
-    {
-        foreach (var (name, value) in values) command.Parameters.AddWithValue(name, value);
-    }
-    private static async Task<long?> Scalar(MySqlConnection connection, MySqlTransaction tx, string sql,
-        CancellationToken ct, params (string Name, object Value)[] values)
-    {
-        await using var command = new MySqlCommand(sql, connection, tx);
-        Add(command, values);
-        var value = await command.ExecuteScalarAsync(ct);
-        return value is null or DBNull ? null : Convert.ToInt64(value, CultureInfo.InvariantCulture);
-    }
-    private static async Task Execute(MySqlConnection connection, MySqlTransaction tx, string sql,
-        CancellationToken ct, params (string Name, object Value)[] values)
-    {
-        await using var command = new MySqlCommand(sql, connection, tx);
-        Add(command, values);
-        await command.ExecuteNonQueryAsync(ct);
-    }
-    private static Task Audit(MySqlConnection connection, MySqlTransaction tx, long user,
-        string action, long reference, CancellationToken ct) => Execute(connection, tx,
-        "INSERT INTO auditoria(usuario_id,accion,referencia) VALUES (@user,@action,@reference)", ct,
-        ("@user", user), ("@action", action), ("@reference", reference.ToString(CultureInfo.InvariantCulture)));
-}
+ßY„E‘Òk-j»!ŠškŠ{T×«iÛ¦n×«š)Ú•11Û¦mÕÍ¥¹œMåÍÑ•´¹±½‰…±¥é…Ñ¥½¸ì)ÕÍ¥¹œ5åMÅ±½¹¹•Ñ½Èì()¹…µ•ÍÁ…”…‘•±½Ü¹A•ÉÍ½¹…°ì()ÁÕ‰±¥ŒÍ•…±•É•½ÉM¡•‘Õ±•=ÁÑ¥½¸¡±½¹œ%°ÍÑÉ¥¹œ9…µ”¤ì)ÁÕ‰±¥ŒÍ•…±•É•½ÉÁÁ½¥¹Ñµ•¹Ñ%¹ÁÕĞ¡±½¹œ±¥•¹Ñ%°±½¹œµÁ±½å••%°±½¹œM•ÉÙ¥•%°ÍÑÉ¥¹œ…Ñ”¤ì)ÁÕ‰±¥ŒÍ•…±•É•½ÉÁÁ½¥¹Ñµ•¹Ñ¡½¥•Ì¡%I•…‘=¹±å1¥ÍĞñM¡•‘Õ±•=ÁÑ¥½¸ø±¥•¹ÑÌ°(€€€%I•…‘=¹±å1¥ÍĞñM¡•‘Õ±•=ÁÑ¥½¸øµÁ±½å••Ì°%I•…‘=¹±å1¥ÍĞñM¡•‘Õ±•=ÁÑ¥½¸øM•ÉÙ¥•Ì¤ì)ÁÕ‰±¥ŒÍ•…±•É•½ÉMÑ…™™ÁÁ½¥¹Ñµ•¹Ñ‘¥Ğ¡±½¹œ%°±½¹œ±¥•¹Ñ%°±½¹œµÁ±½å••%°±½¹œM•ÉÙ¥•%°ÍÑÉ¥¹œ…Ñ”¤ì()ÁÕ‰±¥ŒÍ•…±•±…ÍÌMÑ…™™M¡•‘Õ±¥¹œ¡MÑ…™™ÕÑ …ÕÑ ¤)ì(€€€ÁÕ‰±¥ŒÍÑ…Ñ¥Œ‰½½°…¹É•…Ñ”¡ÍÑÉ¥¹œÉ½±”¤€ôøÉ½±”¥ÌMÑ…™™I½±•Ì¹‘µ¥¹¥ÍÑÉ…‘½È(€€€€€€€½ÈMÑ…™™I½±•Ì¹¹…É…‘¼½ÈMÑ…™™I½±•Ì¹I••Á¥½¹¥ÍÑ„ì((€€€ÁÕ‰±¥Œ…Íå¹ŒQ…Í¬ñÁÁ½¥¹Ñµ•¹Ñ¡½¥•Ìø¡½¥•ÍÍå¹Œ¡MÑ…™™%‘•¹Ñ¥ÑäÕÍ•È°…¹•±±…Ñ¥½¹Q½­•¸Ğ¤(€€€ì(€€€€€€€I•ÅÕ¥É•É•…Ñ”¡ÕÍ•È¤ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…È½¹¹•Ñ¥½¸€ô¹•Ü5åMÅ±½¹¹•Ñ¥½¸¡…ÕÑ ¹½¹¹•Ñ¥½¹MÑÉ¥¹œ¤ì(€€€€€€€…İ…¥Ğ½¹¹•Ñ¥½¸¹=Á•¹Íå¹Œ¡Ğ¤ì(€€€€€€€É•ÑÕÉ¸¹•Ü¡…İ…¥Ğ=ÁÑ¥½¹Ì¡½¹¹•Ñ¥½¸°€‰M1P¥±¹½µ‰É”I=4±¥•¹Ñ•Ì]!I…Ñ¥Ù¼ôÄ=IH	d¹½µ‰É”±¥ˆ°Ğ¤°(€€€€€€€€€€€…İ…¥Ğ=ÁÑ¥½¹Ì¡½¹¹•Ñ¥½¸°€‰M1P¥±¹½µ‰É”I=4•µÁ±•…‘½Ì=IH	d¹½µ‰É”±¥ˆ°Ğ¤°(€€€€€€€€€€€…İ…¥Ğ=ÁÑ¥½¹Ì¡½¹¹•Ñ¥½¸°€‰M1P¥±¹½µ‰É”I=4Í•ÉÙ¥¥½Ì]!I…Ñ¥Ù¼ôÄ=IH	d¹½µ‰É”±¥ˆ°Ğ¤¤ì(€€€ô((€€€ÁÕ‰±¥Œ…Íå¹ŒQ…Í¬ñ±½¹œøÉ•…Ñ•Íå¹Œ¡MÑ…™™%‘•¹Ñ¥ÑäÕÍ•È°ÁÁ½¥¹Ñµ•¹Ñ%¹ÁÕĞ¥¹ÁÕĞ°…¹•±±…Ñ¥½¹Q½­•¸Ğ¤(€€€€€€€€ôø…İ…¥ĞM…Ù•Íå¹Œ¡ÕÍ•È°€À°¥¹ÁÕĞ°Ğ¤ì((€€€ÁÕ‰±¥Œ…Íå¹ŒQ…Í¬ñ±½¹œø‘¥ÑÍå¹Œ¡MÑ…™™%‘•¹Ñ¥ÑäÕÍ•È°±½¹œ¥°ÁÁ½¥¹Ñµ•¹Ñ%¹ÁÕĞ¥¹ÁÕĞ°…¹•±±…Ñ¥½¹Q½­•¸Ğ¤(€€€ì(€€€€€€€¥˜€¡¥€ğô€À¤Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰¥Ñ„¥¹•á¥ÍÑ•¹Ñ”¸ˆ¤ì(€€€€€€€É•ÑÕÉ¸…İ…¥ĞM…Ù•Íå¹Œ¡ÕÍ•È°¥°¥¹ÁÕĞ°Ğ¤ì(€€€ô((€€€ÁÕ‰±¥Œ…Íå¹ŒQ…Í¬ñMÑ…™™ÁÁ½¥¹Ñµ•¹Ñ‘¥Ğüø¥¹‘½É‘¥ÑÍå¹Œ¡MÑ…™™%‘•¹Ñ¥ÑäÕÍ•È°±½¹œ¥°…¹•±±…Ñ¥½¹Q½­•¸Ğ¤(€€€ì(€€€€€€€I•ÅÕ¥É•É•…Ñ”¡ÕÍ•È¤ì(€€€€€€€¥˜€¡¥€ğô€À¤É•ÑÕÉ¸¹Õ±°ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…È½¹¹•Ñ¥½¸€ô¹•Ü5åMÅ±½¹¹•Ñ¥½¸¡…ÕÑ ¹½¹¹•Ñ¥½¹MÑÉ¥¹œ¤ì(€€€€€€€…İ…¥Ğ½¹¹•Ñ¥½¸¹=Á•¹Íå¹Œ¡Ğ¤ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…È½µµ…¹€ô¹•Ü5åMÅ±½µµ…¹ (€€€€€€€€€€€€‰M1P¥±±¥•¹Ñ•}¥±•µÁ±•…‘½}¥±Í•ÉÙ¥¥½}¥±™•¡„I=4¥Ñ…Ì€ˆ(€€€€€€€€€€€€¬€‰]!I¥õ¥9•ÍÑ…‘¼ôA9%9Qœ9¥¹¥¥½}Í•ÉÙ¥¥¼%L9U10ˆ°½¹¹•Ñ¥½¸¤ì(€€€€€€€½µµ…¹¹A…É…µ•Ñ•ÉÌ¹‘‘]¥Ñ¡Y…±Õ” ‰¥ˆ°¥¤ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…ÈÉ•…‘•È€ô…İ…¥Ğ½µµ…¹¹á•ÕÑ•I•…‘•ÉÍå¹Œ¡Ğ¤ì(€€€€€€€¥˜€ ……İ…¥ĞÉ•…‘•È¹I•…‘Íå¹Œ¡Ğ¤¤É•ÑÕÉ¸¹Õ±°ì(€€€€€€€É•ÑÕÉ¸¹•Ü¡É•…‘•È¹•Ñ%¹ĞØĞ ‰¥ˆ¤°É•…‘•È¹•Ñ%¹ĞØĞ ‰±¥•¹Ñ•}¥ˆ¤°É•…‘•È¹•Ñ%¹ĞØĞ ‰•µÁ±•…‘½}¥ˆ¤°(€€€€€€€€€€€É•…‘•È¹•Ñ%¹ĞØĞ ‰Í•ÉÙ¥¥½}¥ˆ¤°É•…‘•È¹•Ñ…Ñ•Q¥µ” ‰™•¡„ˆ¤¹Q½MÑÉ¥¹œ ‰åååäµ54µ‘‘Q! éµ´ˆ°(€€€€€€€€€€€€€€€Õ±ÑÕÉ•%¹™¼¹%¹Ù…É¥…¹ÑÕ±ÑÕÉ”¤¤ì(€€€ô((€€€ÁÉ¥Ù…Ñ”…Íå¹ŒQ…Í¬ñ±½¹œøM…Ù•Íå¹Œ¡MÑ…™™%‘•¹Ñ¥ÑäÕÍ•È°±½¹œ¥°ÁÁ½¥¹Ñµ•¹Ñ%¹ÁÕĞ¥¹ÁÕĞ°…¹•±±…Ñ¥½¹Q½­•¸Ğ¤(€€€ì(€€€€€€€I•ÅÕ¥É•É•…Ñ”¡ÕÍ•È¤ì(€€€€€€€‰½½°É•…Ñ¥¹œ€ô¥€ôô€Àì(€€€€€€€¥˜€¡¥¹ÁÕĞ¹±¥•¹Ñ%€ğô€Àñğ¥¹ÁÕĞ¹µÁ±½å••%€ğô€Àñğ¥¹ÁÕĞ¹M•ÉÙ¥•%€ğô€À¤(€€€€€€€€€€€Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰M•±•¥½¹”±¥•¹Ñ”°‰…É‰•É¼äÍ•ÉÙ¥¥¼¸ˆ¤ì(€€€€€€€¥˜€ ……Ñ•Q¥µ”¹QÉåA…ÉÍ•á…Ğ¡¥¹ÁÕĞ¹…Ñ”°€‰åååäµ54µ‘‘Q! éµ´ˆ°Õ±ÑÕÉ•%¹™¼¹%¹Ù…É¥…¹ÑÕ±ÑÕÉ”°(€€€€€€€€€€€€€€€…Ñ•Q¥µ•MÑå±•Ì¹9½¹”°½ÕĞÙ…È‘…Ñ”¤ñğ‘…Ñ”€ğô	ÕÍ¥¹•ÍÍ9½Ü ¤¤(€€€€€€€€€€€Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰UÍ”Õ¹„™•¡„ä¡½É„™ÕÑÕÉ…Ì¸ˆ¤ì((€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…È½¹¹•Ñ¥½¸€ô¹•Ü5åMÅ±½¹¹•Ñ¥½¸¡…ÕÑ ¹½¹¹•Ñ¥½¹MÑÉ¥¹œ¤ì(€€€€€€€…İ…¥Ğ½¹¹•Ñ¥½¸¹=Á•¹Íå¹Œ¡Ğ¤ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…ÈÑà€ô…İ…¥Ğ½¹¹•Ñ¥½¸¹	•¥¹QÉ…¹Í…Ñ¥½¹Íå¹Œ¡Ğ¤ì(€€€€€€€¥˜€¡¥€ø€À¤(€€€€€€€ì(€€€€€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…ÈÕÉÉ•¹Ğ€ô¹•Ü5åMÅ±½µµ…¹ (€€€€€€€€€€€€€€€€‰M1P¥I=4¥Ñ…Ì]!I¥õ¥9•ÍÑ…‘¼ôA9%9Qœ9¥¹¥¥½}Í•ÉÙ¥¥¼%L9U10=HUAQˆ°(€€€€€€€€€€€€€€€½¹¹•Ñ¥½¸°Ñà¤ì(€€€€€€€€€€€ÕÉÉ•¹Ğ¹A…É…µ•Ñ•ÉÌ¹‘‘]¥Ñ¡Y…±Õ” ‰¥ˆ°¥¤ì(€€€€€€€€€€€¥˜€¡…İ…¥ĞÕÉÉ•¹Ğ¹á•ÕÑ•M…±…ÉÍå¹Œ¡Ğ¤¥Ì¹Õ±°¤(€€€€€€€€€€€€€€€Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰M½±¼Í”•‘¥Ñ…¸¥Ñ…ÌÁ•¹‘¥•¹Ñ•ÌÅÕ”‡é¸¹¼¥¹¥¥…É½¸¸ˆ¤ì(€€€€€€€ô(€€€€€€€¥˜€¡…İ…¥ĞM…±…È¡½¹¹•Ñ¥½¸°Ñà°€‰M1P¥I=4•µÁ±•…‘½Ì]!I¥õ•µÁ±½å•”=HUAQˆ°Ğ°(€€€€€€€€€€€€€€€€ ‰•µÁ±½å•”ˆ°¥¹ÁÕĞ¹µÁ±½å••%¤¤¥Ì¹Õ±°¤(€€€€€€€€€€€Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰	…É‰•É¼¥¹•á¥ÍÑ•¹Ñ”¸ˆ¤ì(€€€€€€€¥˜€¡…İ…¥ĞM…±…È¡½¹¹•Ñ¥½¸°Ñà°€‰M1P¥I=4±¥•¹Ñ•Ì]!I¥õ±¥•¹Ğ9…Ñ¥Ù¼ôÄ=HUAQˆ°Ğ°(€€€€€€€€€€€€€€€€ ‰±¥•¹Ğˆ°¥¹ÁÕĞ¹±¥•¹Ñ%¤¤¥Ì¹Õ±°¤(€€€€€€€€€€€Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰±¥•¹Ñ”¥¹…Ñ¥Ù¼¼¥¹•á¥ÍÑ•¹Ñ”¸ˆ¤ì((€€€€€€€‘•¥µ…°ÁÉ¥”ì(€€€€€€€¥¹Ğµ¥¹ÕÑ•Ìì(€€€€€€€…İ…¥ĞÕÍ¥¹œ€¡Ù…ÈÍ•ÉÙ¥”€ô¹•Ü5åMÅ±½µµ…¹ (€€€€€€€€€€€€‰M1PÁÉ•¥¼±‘ÕÉ…¥½¹}µ¥¹ÕÑ½ÌI=4Í•ÉÙ¥¥½Ì]!I¥õÍ•ÉÙ¥”9…Ñ¥Ù¼ôÄˆ°½¹¹•Ñ¥½¸°Ñà¤¤(€€€€€€€ì(€€€€€€€€€€€Í•ÉÙ¥”¹A…É…µ•Ñ•ÉÌ¹‘‘]¥Ñ¡Y…±Õ” ‰Í•ÉÙ¥”ˆ°¥¹ÁÕĞ¹M•ÉÙ¥•%¤ì(€€€€€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…ÈÉ•…‘•È€ô…İ…¥ĞÍ•ÉÙ¥”¹á•ÕÑ•I•…‘•ÉÍå¹Œ¡Ğ¤ì(€€€€€€€€€€€¥˜€ ……İ…¥ĞÉ•…‘•È¹I•…‘Íå¹Œ¡Ğ¤¤Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰M•ÉÙ¥¥¼¥¹•á¥ÍÑ•¹Ñ”¸ˆ¤ì(€€€€€€€€€€€ÁÉ¥”€ôÉ•…‘•È¹•Ñ•¥µ…° ‰ÁÉ•¥¼ˆ¤ì(€€€€€€€€€€€µ¥¹ÕÑ•Ì€ôÉ•…‘•È¹•Ñ%¹ĞÌÈ ‰‘ÕÉ…¥½¹}µ¥¹ÕÑ½Ìˆ¤ì(€€€€€€€ô(€€€€€€€Ù…È•¹€ô‘…Ñ”¹‘‘5¥¹ÕÑ•Ì¡µ¥¹ÕÑ•Ì¤ì(€€€€€€€¥˜€¡•¹¹…Ñ”€„ô‘…Ñ”¹…Ñ”¤Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰1„¥Ñ„‘•‰”Ñ•Éµ¥¹…È•°µ¥Íµ¼“µ„¸ˆ¤ì(€€€€€€€¥¹Ğİ••­‘…ä€ô‘…Ñ”¹…å=™]••¬€ôô…å=™]••¬¹MÕ¹‘…ä€ü€Ü€è€¡¥¹Ğ¥‘…Ñ”¹…å=™]••¬ì(€€€€€€€¥˜€¡…İ…¥ĞM…±…È¡½¹¹•Ñ¥½¸°Ñà°(€€€€€€€€€€€€€€€€‰M1P¥I=4¡½É…É¥½Í}ÑÉ…‰…©¼]!I•µÁ±•…‘½}¥õ•µÁ±½å•”9‘¥…}Í•µ…¹„õİ••­‘…ä€ˆ(€€€€€€€€€€€€€€€€¬€‰9¡½É…}¥¹¥¥¼ğõÍÑ…ÉĞ9¡½É…}™¥¸øõ•¹1%5%P€Äˆ°Ğ°(€€€€€€€€€€€€€€€€ ‰•µÁ±½å•”ˆ°¥¹ÁÕĞ¹µÁ±½å••%¤°€ ‰İ••­‘…äˆ°İ••­‘…ä¤°(€€€€€€€€€€€€€€€€ ‰ÍÑ…ÉĞˆ°‘…Ñ”¹Q¥µ•=™…ä¤°€ ‰•¹ˆ°•¹¹Q¥µ•=™…ä¤¤¥Ì¹Õ±°¤(€€€€€€€€€€€Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰1„¡½É„•ÍÓ„™Õ•É„‘•°¡½É…É¥¼‘•°‰…É‰•É¼¸ˆ¤ì(€€€€€€€¥˜€¡…İ…¥ĞM…±…È¡½¹¹•Ñ¥½¸°Ñà°(€€€€€€€€€€€€€€€€‰M1P¥I=4¥Ñ…Ì]!I¥ğù¥9•ÍÑ…‘¼ğø91œ€ˆ(€€€€€€€€€€€€€€€€¬€‰9€¡•µÁ±•…‘½}¥õ•µÁ±½å•”=H±¥•¹Ñ•}¥õ±¥•¹Ğ¤€ˆ(€€€€€€€€€€€€€€€€¬€‰9™•¡„ñ•¹9Q%5MQ5A¡5%9UQ±‘ÕÉ…¥½¹}…½É‘…‘„±™•¡„¤ùÍÑ…ÉĞ1%5%P€Äˆ°Ğ°(€€€€€€€€€€€€€€€€ ‰¥ˆ°¥¤°(€€€€€€€€€€€€€€€€ ‰•µÁ±½å•”ˆ°¥¹ÁÕĞ¹µÁ±½å••%¤°€ ‰±¥•¹Ğˆ°¥¹ÁÕĞ¹±¥•¹Ñ%¤°(€€€€€€€€€€€€€€€€ ‰•¹ˆ°•¹¤°€ ‰ÍÑ…ÉĞˆ°‘…Ñ”¤¤¥Ì¹½Ğ¹Õ±°¤(€€€€€€€€€€€Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰±¥•¹Ñ”¼‰…É‰•É¼½ÕÁ…‘¼•¸•Í”¥¹Ñ•ÉÙ…±¼¸ˆ¤ì(€€€€€€€Ù…È…•¹‘„€ô…İ…¥ĞM…±…È¡½¹¹•Ñ¥½¸°Ñà°€‰M1P¥I=4…•¹‘…Ì]!I•µÁ±•…‘½}¥õ•µÁ±½å•”ˆ°Ğ°(€€€€€€€€€€€€ ‰•µÁ±½å•”ˆ°¥¹ÁÕĞ¹µÁ±½å••%¤¤ì(€€€€€€€¥˜€¡…•¹‘„¥Ì¹Õ±°¤Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰°‰…É‰•É¼¹¼Ñ¥•¹”…•¹‘„½¹™¥ÕÉ…‘„¸ˆ¤ì((€€€€€€€¥˜€¡¥€ôô€À¤(€€€€€€€ì(€€€€€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…È¥¹Í•ÉĞ€ô¹•Ü5åMÅ±½µµ…¹ (€€€€€€€€€€€€€€€€‰%9MIP%9Q<¥Ñ…Ì¡±¥•¹Ñ•}¥±•µÁ±•…‘½}¥±Í•ÉÙ¥¥½}¥±…•¹‘…}¥±™•¡„±ÁÉ•¥½}…½É‘…‘¼±‘ÕÉ…¥½¹}…½É‘…‘„¤€ˆ(€€€€€€€€€€€€€€€€¬€‰Y1UL€¡±¥•¹Ğ±•µÁ±½å•”±Í•ÉÙ¥”±…•¹‘„±‘…Ñ”±ÁÉ¥”±µ¥¹ÕÑ•Ì¤ˆ°½¹¹•Ñ¥½¸°Ñà¤ì(€€€€€€€€€€€‘¡¥¹Í•ÉĞ°€ ‰±¥•¹Ğˆ°¥¹ÁÕĞ¹±¥•¹Ñ%¤°€ ‰•µÁ±½å•”ˆ°¥¹ÁÕĞ¹µÁ±½å••%¤°(€€€€€€€€€€€€€€€€ ‰Í•ÉÙ¥”ˆ°¥¹ÁÕĞ¹M•ÉÙ¥•%¤°€ ‰…•¹‘„ˆ°…•¹‘„¤°€ ‰‘…Ñ”ˆ°‘…Ñ”¤°(€€€€€€€€€€€€€€€€ ‰ÁÉ¥”ˆ°ÁÉ¥”¤°€ ‰µ¥¹ÕÑ•Ìˆ°µ¥¹ÕÑ•Ì¤¤ì(€€€€€€€€€€€…İ…¥Ğ¥¹Í•ÉĞ¹á•ÕÑ•9½¹EÕ•ÉåÍå¹Œ¡Ğ¤ì(€€€€€€€€€€€¥€ô¥¹Í•ÉĞ¹1…ÍÑ%¹Í•ÉÑ•‘%ì(€€€€€€€ô(€€€€€€€•±Í”(€€€€€€€ì(€€€€€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…ÈÕÁ‘…Ñ”€ô¹•Ü5åMÅ±½µµ…¹ (€€€€€€€€€€€€€€€€‰UAQ¥Ñ…ÌMP±¥•¹Ñ•}¥õ±¥•¹Ğ±•µÁ±•…‘½}¥õ•µÁ±½å•”±Í•ÉÙ¥¥½}¥õÍ•ÉÙ¥”°ˆ(€€€€€€€€€€€€€€€€¬€‰…•¹‘…}¥õ…•¹‘„±™•¡„õ‘…Ñ”±ÁÉ•¥½}…½É‘…‘¼õÁÉ¥”±‘ÕÉ…¥½¹}…½É‘…‘„õµ¥¹ÕÑ•Ì€ˆ(€€€€€€€€€€€€€€€€¬€‰]!I¥õ¥9•ÍÑ…‘¼ôA9%9Qœ9¥¹¥¥½}Í•ÉÙ¥¥¼%L9U10ˆ°½¹¹•Ñ¥½¸°Ñà¤ì(€€€€€€€€€€€‘¡ÕÁ‘…Ñ”°€ ‰±¥•¹Ğˆ°¥¹ÁÕĞ¹±¥•¹Ñ%¤°€ ‰•µÁ±½å•”ˆ°¥¹ÁÕĞ¹µÁ±½å••%¤°(€€€€€€€€€€€€€€€€ ‰Í•ÉÙ¥”ˆ°¥¹ÁÕĞ¹M•ÉÙ¥•%¤°€ ‰…•¹‘„ˆ°…•¹‘„¤°€ ‰‘…Ñ”ˆ°‘…Ñ”¤°(€€€€€€€€€€€€€€€€ ‰ÁÉ¥”ˆ°ÁÉ¥”¤°€ ‰µ¥¹ÕÑ•Ìˆ°µ¥¹ÕÑ•Ì¤°€ ‰¥ˆ°¥¤¤ì(€€€€€€€€€€€¥˜€¡…İ…¥ĞÕÁ‘…Ñ”¹á•ÕÑ•9½¹EÕ•ÉåÍå¹Œ¡Ğ¤€„ô€Ä¤(€€€€€€€€€€€€€€€Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰1„¥Ñ„…µ‰§Ìäå„¹¼Í”ÁÕ•‘”•‘¥Ñ…È¸ˆ¤ì(€€€€€€€ô(€€€€€€€…İ…¥ĞÕ‘¥Ğ¡½¹¹•Ñ¥½¸°Ñà°ÕÍ•È¹%°É•…Ñ¥¹œ€ü€‰%Q}Iˆ€è€‰%Q}%Qˆ°¥°Ğ¤ì(€€€€€€€…İ…¥ĞÑà¹½µµ¥ÑÍå¹Œ¡Ğ¤ì(€€€€€€€É•ÑÕÉ¸¥ì(€€€ô((€€€ÁÕ‰±¥Œ…Íå¹ŒQ…Í¬…¹•±Íå¹Œ¡MÑ…™™%‘•¹Ñ¥ÑäÕÍ•È°±½¹œ¥°…¹•±±…Ñ¥½¹Q½­•¸Ğ¤(€€€ì(€€€€€€€I•ÅÕ¥É•É•…Ñ”¡ÕÍ•È¤ì(€€€€€€€¥˜€¡¥€ğô€À¤Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰¥Ñ„¥¹•á¥ÍÑ•¹Ñ”¸ˆ¤ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…È½¹¹•Ñ¥½¸€ô¹•Ü5åMÅ±½¹¹•Ñ¥½¸¡…ÕÑ ¹½¹¹•Ñ¥½¹MÑÉ¥¹œ¤ì(€€€€€€€…İ…¥Ğ½¹¹•Ñ¥½¸¹=Á•¹Íå¹Œ¡Ğ¤ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…ÈÑà€ô…İ…¥Ğ½¹¹•Ñ¥½¸¹	•¥¹QÉ…¹Í…Ñ¥½¹Íå¹Œ¡Ğ¤ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…È½µµ…¹€ô¹•Ü5åMÅ±½µµ…¹ (€€€€€€€€€€€€‰M1P¥I=4¥Ñ…Ì]!I¥õ¥9•ÍÑ…‘¼ôA9%9Qœ9¥¹¥¥½}Í•ÉÙ¥¥¼%L9U10=HUAQˆ°(€€€€€€€€€€€½¹¹•Ñ¥½¸°Ñà¤ì(€€€€€€€½µµ…¹¹A…É…µ•Ñ•ÉÌ¹‘‘]¥Ñ¡Y…±Õ” ‰¥ˆ°¥¤ì(€€€€€€€¥˜€¡…İ…¥Ğ½µµ…¹¹á•ÕÑ•M…±…ÉÍå¹Œ¡Ğ¤¥Ì¹Õ±°¤(€€€€€€€€€€€Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰M½±¼Í”…¹•±…¸¥Ñ…ÌÁ•¹‘¥•¹Ñ•ÌÅÕ”‡é¸¹¼¥¹¥¥…É½¸¸ˆ¤ì(€€€€€€€…İ…¥Ğá•ÕÑ”¡½¹¹•Ñ¥½¸°Ñà°(€€€€€€€€€€€€‰UAQ¥Ñ…ÌMP•ÍÑ…‘¼ô91œ]!I¥õ¥9•ÍÑ…‘¼ôA9%9Qœ9¥¹¥¥½}Í•ÉÙ¥¥¼%L9U10ˆ°(€€€€€€€€€€€Ğ°€ ‰¥ˆ°¥¤¤ì(€€€€€€€…İ…¥Ğá•ÕÑ”¡½¹¹•Ñ¥½¸°Ñà°(€€€€€€€€€€€€‰UAQÑÕÉ¹½ÌMP•ÍÑ…‘¼ô91<œ]!I¥Ñ…}¥õ¥9•ÍÑ…‘¼%8€ 9}MAIœ°9}UIM<œ¤ˆ°(€€€€€€€€€€€Ğ°€ ‰¥ˆ°¥¤¤ì(€€€€€€€…İ…¥ĞÕ‘¥Ğ¡½¹¹•Ñ¥½¸°Ñà°ÕÍ•È¹%°€‰%Q}91ˆ°¥°Ğ¤ì(€€€€€€€…İ…¥ĞÑà¹½µµ¥ÑÍå¹Œ¡Ğ¤ì(€€€ô((€€€ÁÕ‰±¥Œ…Íå¹ŒQ…Í¬A…åÍå¹Œ¡MÑ…™™%‘•¹Ñ¥ÑäÕÍ•È°±½¹œ¥°…¹•±±…Ñ¥½¹Q½­•¸Ğ¤(€€€ì(€€€€€€€I•ÅÕ¥É•É•…Ñ”¡ÕÍ•È¤ì(€€€€€€€¥˜€¡¥€ğô€À¤Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰¥Ñ„¥¹•á¥ÍÑ•¹Ñ”¸ˆ¤ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…È½¹¹•Ñ¥½¸€ô¹•Ü5åMÅ±½¹¹•Ñ¥½¸¡…ÕÑ ¹½¹¹•Ñ¥½¹MÑÉ¥¹œ¤ì(€€€€€€€…İ…¥Ğ½¹¹•Ñ¥½¸¹=Á•¹Íå¹Œ¡Ğ¤ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…ÈÑà€ô…İ…¥Ğ½¹¹•Ñ¥½¸¹	•¥¹QÉ…¹Í…Ñ¥½¹Íå¹Œ¡Ğ¤ì(€€€€€€€Ù…È‰½à€ô…İ…¥ĞM…±…È¡½¹¹•Ñ¥½¸°Ñà°(€€€€€€€€€€€€‰M1P¥I=4…©…Ì]!IÕÍÕ…É¥½}¥õÕÍ•È9¥•ÉÉ”%L9U10=HUAQˆ°Ğ°€ ‰ÕÍ•Èˆ°ÕÍ•È¹%¤¤ì(€€€€€€€¥˜€¡‰½à¥Ì¹Õ±°¤Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰‰É„ÍÔ…©„‘•Í‘”…‘•±½Ü‘”•ÍÉ¥Ñ½É¥¼…¹Ñ•Ì‘”½‰É…È¸ˆ¤ì(€€€€€€€±½¹œ±¥•¹Ğ°•µÁ±½å•”°Í•ÉÙ¥•%ì(€€€€€€€‘•¥µ…°…µ½Õ¹Ğì(€€€€€€€…İ…¥ĞÕÍ¥¹œ€¡Ù…È½µµ…¹€ô¹•Ü5åMÅ±½µµ…¹ (€€€€€€€€€€€€‰M1P±¥•¹Ñ•}¥±•µÁ±•…‘½}¥±Í•ÉÙ¥¥½}¥±ÁÉ•¥½}…½É‘…‘¼I=4¥Ñ…Ì]!I¥õ¥9•ÍÑ…‘¼ô=5A1Qœ=HUAQˆ°(€€€€€€€€€€€½¹¹•Ñ¥½¸°Ñà¤¤(€€€€€€€ì(€€€€€€€€€€€½µµ…¹¹A…É…µ•Ñ•ÉÌ¹‘‘]¥Ñ¡Y…±Õ” ‰¥ˆ°¥¤ì(€€€€€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…ÈÉ•…‘•È€ô…İ…¥Ğ½µµ…¹¹á•ÕÑ•I•…‘•ÉÍå¹Œ¡Ğ¤ì(€€€€€€€€€€€¥˜€ ……İ…¥ĞÉ•…‘•È¹I•…‘Íå¹Œ¡Ğ¤¤Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰½µÁ±•Ñ”±„¥Ñ„…¹Ñ•Ì‘”½‰É…È¸ˆ¤ì(€€€€€€€€€€€±¥•¹Ğ€ôÉ•…‘•È¹•Ñ%¹ĞØĞ ‰±¥•¹Ñ•}¥ˆ¤ì•µÁ±½å•”€ôÉ•…‘•È¹•Ñ%¹ĞØĞ ‰•µÁ±•…‘½}¥ˆ¤ì(€€€€€€€€€€€Í•ÉÙ¥•%€ôÉ•…‘•È¹•Ñ%¹ĞØĞ ‰Í•ÉÙ¥¥½}¥ˆ¤ì…µ½Õ¹Ğ€ôÉ•…‘•È¹•Ñ•¥µ…° ‰ÁÉ•¥½}…½É‘…‘¼ˆ¤ì(€€€€€€€ô(€€€€€€€¥˜€¡…İ…¥ĞM…±…È¡½¹¹•Ñ¥½¸°Ñà°€‰M1P¥I=4Á…½Ì]!I¥Ñ…}¥õ¥ˆ°Ğ°€ ‰¥ˆ°¥¤¤¥Ì¹½Ğ¹Õ±°¤(€€€€€€€€€€€Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰1„¥Ñ„å„™Õ”Á……‘„¸ˆ¤ì(€€€€€€€…İ…¥ĞM…±…È¡½¹¹•Ñ¥½¸°Ñà°€‰M1P¥I=4•µÁ±•…‘½Ì]!I¥õ•µÁ±½å•”=HUAQˆ°Ğ°(€€€€€€€€€€€€ ‰•µÁ±½å•”ˆ°•µÁ±½å•”¤¤ì(€€€€€€€‘•¥µ…°Á•É•¹Ğ€ô€Àì(€€€€€€€…İ…¥ĞÕÍ¥¹œ€¡Ù…È½µµ…¹€ô¹•Ü5åMÅ±½µµ…¹ (€€€€€€€€€€€€‰M1PÁ½É•¹Ñ…©”I=4½µ¥Í¥½¹}Á½É}‰…É‰•É¼]!I•µÁ±•…‘½}¥õ•µÁ±½å•”ˆ°½¹¹•Ñ¥½¸°Ñà¤¤(€€€€€€€ì(€€€€€€€€€€€½µµ…¹¹A…É…µ•Ñ•ÉÌ¹‘‘]¥Ñ¡Y…±Õ” ‰•µÁ±½å•”ˆ°•µÁ±½å•”¤ì(€€€€€€€€€€€Ù…ÈÉ•ÍÕ±Ğ€ô…İ…¥Ğ½µµ…¹¹á•ÕÑ•M…±…ÉÍå¹Œ¡Ğ¤ì(€€€€€€€€€€€¥˜€¡É•ÍÕ±Ğ¥Ì¹½Ğ¹Õ±°…¹¹½Ğ	9Õ±°¤Á•É•¹Ğ€ô½¹Ù•ÉĞ¹Q½•¥µ…°¡É•ÍÕ±Ğ°Õ±ÑÕÉ•%¹™¼¹%¹Ù…É¥…¹ÑÕ±ÑÕÉ”¤ì(€€€€€€€ô(€€€€€€€Ù…È¹½Ü€ô	ÕÍ¥¹•ÍÍ9½Ü ¤ì(€€€€€€€Ù…È½µµ¥ÍÍ¥½¸€ô…µ½Õ¹Ğ€¨Á•É•¹Ğ€¼€ÄÀÁ´ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…ÈÁ…åµ•¹Ğ€ô¹•Ü5åMÅ±½µµ…¹ ‰%9MIP%9Q<Á…½Ì¡¥Ñ…}¥±µ½¹Ñ¼±™•¡„¤Y1UL€¡¥±…µ½Õ¹Ğ±¹½Ü¤ˆ°½¹¹•Ñ¥½¸°Ñà¤ì(€€€€€€€‘¡Á…åµ•¹Ğ°€ ‰¥ˆ°¥¤°€ ‰…µ½Õ¹Ğˆ°…µ½Õ¹Ğ¤°€ ‰¹½Üˆ°¹½Ü¤¤ì…İ…¥ĞÁ…åµ•¹Ğ¹á•ÕÑ•9½¹EÕ•ÉåÍå¹Œ¡Ğ¤ì(€€€€€€€Ù…ÈÁ…åµ•¹Ñ%€ôÁ…åµ•¹Ğ¹1…ÍÑ%¹Í•ÉÑ•‘%ì(€€€€€€€…İ…¥Ğá•ÕÑ”¡½¹¹•Ñ¥½¸°Ñà°€‰%9MIP%9Q<½µ¥Í¥½¹•Ì¡Á…½}¥±•µÁ±•…‘½}¥±‰…Í”±Á½É•¹Ñ…©”±¥µÁ½ÉÑ”±™•¡„¤Y1UL€¡Á…¼±•µÁ±½å•”±…µ½Õ¹Ğ±Á•É•¹Ğ±½µµ¥ÍÍ¥½¸±¹½Ü¤ˆ°Ğ°(€€€€€€€€€€€€ ‰Á…¼ˆ°Á…åµ•¹Ñ%¤°€ ‰•µÁ±½å•”ˆ°•µÁ±½å•”¤°€ ‰…µ½Õ¹Ğˆ°…µ½Õ¹Ğ¤°€ ‰Á•É•¹Ğˆ°Á•É•¹Ğ¤°€ ‰½µµ¥ÍÍ¥½¸ˆ°½µµ¥ÍÍ¥½¸¤°€ ‰¹½Üˆ°¹½Ü¤¤ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…È¥¹Ù½¥”€ô¹•Ü5åMÅ±½µµ…¹ ‰%9MIP%9Q<™…ÑÕÉ…Ì¡¹Õµ•É¼±±¥•¹Ñ•}¥±™•¡…}•µ¥Í¥½¸±•ÍÑ…‘¼¤Y1UL€¡¹Õµ‰•È±±¥•¹Ğ±¹½Ü°5%Q%œ¤ˆ°½¹¹•Ñ¥½¸°Ñà¤ì(€€€€€€€‘¡¥¹Ù½¥”°€ ‰¹Õµ‰•Èˆ°€‰´ˆ€¬Õ¥¹9•İÕ¥ ¤¹Q½MÑÉ¥¹œ ‰8ˆ¥l¸¸ÄÉt¤°€ ‰±¥•¹Ğˆ°±¥•¹Ğ¤°€ ‰¹½Üˆ°¹½Ü¤¤ì(€€€€€€€…İ…¥Ğ¥¹Ù½¥”¹á•ÕÑ•9½¹EÕ•ÉåÍå¹Œ¡Ğ¤ì(€€€€€€€…İ…¥Ğá•ÕÑ”¡½¹¹•Ñ¥½¸°Ñà°€‰%9MIP%9Q<‘•Ñ…±±•Í}™…ÑÕÉ„¡™…ÑÕÉ…}¥±¥Ñ…}¥±‘•ÍÉ¥Á¥½¹}Í•ÉÙ¥¥¼±¥µÁ½ÉÑ”¤Y1UL€¡¥¹Ù½¥”±¥°¡M1P¹½µ‰É”I=4Í•ÉÙ¥¥½Ì]!I¥õÍ•ÉÙ¥”¤±…µ½Õ¹Ğ¤ˆ°Ğ°(€€€€€€€€€€€€ ‰¥¹Ù½¥”ˆ°¥¹Ù½¥”¹1…ÍÑ%¹Í•ÉÑ•‘%¤°€ ‰¥ˆ°¥¤°€ ‰Í•ÉÙ¥”ˆ°Í•ÉÙ¥•%¤°€ ‰…µ½Õ¹Ğˆ°…µ½Õ¹Ğ¤¤ì(€€€€€€€…İ…¥Ğá•ÕÑ”¡½¹¹•Ñ¥½¸°Ñà°€‰%9MIP%9Q<µ½Ù¥µ¥•¹Ñ½Í}…©„¡…©…}¥±ÕÍÕ…É¥½}¥±¥Ñ…}¥±¥µÁ½ÉÑ”±½¹•ÁÑ¼±µ•Ñ½‘¼¤Y1UL€¡‰½à±ÕÍ•È±¥±…µ½Õ¹Ğ°=	I=}%Qœ°Q%Y<œ¤ˆ°Ğ°(€€€€€€€€€€€€ ‰‰½àˆ°‰½à¹Y…±Õ”¤°€ ‰ÕÍ•Èˆ°ÕÍ•È¹%¤°€ ‰¥ˆ°¥¤°€ ‰…µ½Õ¹Ğˆ°…µ½Õ¹Ğ¤¤ì(€€€€€€€¥¹ĞÁ½¥¹ÑÌ€ô€¡¥¹Ğ¥‘•¥µ…°¹±½½È¡…µ½Õ¹Ğ€¼€ÄÀÁ´¤ì(€€€€€€€…İ…¥Ğá•ÕÑ”¡½¹¹•Ñ¥½¸°Ñà°€‰%9MIP%9Q<ÁÕ¹Ñ½Ì¡±¥•¹Ñ•}¥±¥Ñ…}¥±Ù…±½È±½¹•ÁÑ¼¤Y1UL€¡±¥•¹Ğ±¥±Á½¥¹ÑÌ°MIY%%<œ¤ˆ°Ğ°(€€€€€€€€€€€€ ‰±¥•¹Ğˆ°±¥•¹Ğ¤°€ ‰¥ˆ°¥¤°€ ‰Á½¥¹ÑÌˆ°Á½¥¹ÑÌ¤¤ì(€€€€€€€…İ…¥ĞÕ‘¥Ğ¡½¹¹•Ñ¥½¸°Ñà°ÕÍ•È¹%°€‰=	I=}%Qˆ°¥°Ğ¤ì(€€€€€€€…İ…¥ĞÑà¹½µµ¥ÑÍå¹Œ¡Ğ¤ì(€€€ô((€€€ÁÕ‰±¥Œ…Íå¹ŒQ…Í¬¡…¹•M•ÉÙ¥•MÑ…Ñ•Íå¹Œ¡MÑ…™™%‘•¹Ñ¥ÑäÕÍ•È°±½¹œ¥°‰½½°½µÁ±•Ñ”°…¹•±±…Ñ¥½¹Q½­•¸Ğ¤(€€€ì(€€€€€€€¥˜€ …MÑ…™™A•Éµ¥ÍÍ¥½¹Ì¹…¹I•½É‘M•ÉÙ¥”¡ÕÍ•È¹I½±”¤¤Ñ¡É½Ü¹•ÜU¹…ÕÑ¡½É¥é•‘•ÍÍá•ÁÑ¥½¸ ¤ì(€€€€€€€¥˜€¡¥€ğô€À¤Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰¥Ñ„¥¹•á¥ÍÑ•¹Ñ”¸ˆ¤ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…È½¹¹•Ñ¥½¸€ô¹•Ü5åMÅ±½¹¹•Ñ¥½¸¡…ÕÑ ¹½¹¹•Ñ¥½¹MÑÉ¥¹œ¤ì(€€€€€€€…İ…¥Ğ½¹¹•Ñ¥½¸¹=Á•¹Íå¹Œ¡Ğ¤ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…ÈÑà€ô…İ…¥Ğ½¹¹•Ñ¥½¸¹	•¥¹QÉ…¹Í…Ñ¥½¹Íå¹Œ¡Ğ¤ì(€€€€€€€Ù…È•µÁ±½å•”€ô…İ…¥ĞM…±…È¡½¹¹•Ñ¥½¸°Ñà°€‰M1P•µÁ±•…‘½}¥I=4¥Ñ…Ì]!I¥õ¥ˆ°Ğ°€ ‰¥ˆ°¥¤¤ì(€€€€€€€¥˜€¡•µÁ±½å•”¥Ì¹Õ±°¤Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰¥Ñ„¥¹•á¥ÍÑ•¹Ñ”¸ˆ¤ì(€€€€€€€…İ…¥ĞM…±…È¡½¹¹•Ñ¥½¸°Ñà°€‰M1P¥I=4•µÁ±•…‘½Ì]!I¥õ•µÁ±½å•”=HUAQˆ°Ğ°(€€€€€€€€€€€€ ‰•µÁ±½å•”ˆ°•µÁ±½å•”¤¤ì(€€€€€€€±½¹œ…ÍÍ¥¹•ì(€€€€€€€ÍÑÉ¥¹œÍÑ…ÑÕÌì(€€€€€€€…Ñ•Q¥µ”üÍÑ…ÉÑ•ì(€€€€€€€…İ…¥ĞÕÍ¥¹œ€¡Ù…È½µµ…¹€ô¹•Ü5åMÅ±½µµ…¹ (€€€€€€€€€€€€‰M1P•µÁ±•…‘½}¥±•ÍÑ…‘¼±¥¹¥¥½}Í•ÉÙ¥¥¼I=4¥Ñ…Ì]!I¥õ¥=HUAQˆ°½¹¹•Ñ¥½¸°Ñà¤¤(€€€€€€€ì(€€€€€€€€€€€½µµ…¹¹A…É…µ•Ñ•ÉÌ¹‘‘]¥Ñ¡Y…±Õ” ‰¥ˆ°¥¤ì(€€€€€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…ÈÉ•…‘•È€ô…İ…¥Ğ½µµ…¹¹á•ÕÑ•I•…‘•ÉÍå¹Œ¡Ğ¤ì(€€€€€€€€€€€¥˜€ ……İ…¥ĞÉ•…‘•È¹I•…‘Íå¹Œ¡Ğ¤¤Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰¥Ñ„¥¹•á¥ÍÑ•¹Ñ”¸ˆ¤ì(€€€€€€€€€€€…ÍÍ¥¹•€ôÉ•…‘•È¹•Ñ%¹ĞØĞ ‰•µÁ±•…‘½}¥ˆ¤ì(€€€€€€€€€€€ÍÑ…ÑÕÌ€ôÉ•…‘•È¹•ÑMÑÉ¥¹œ ‰•ÍÑ…‘¼ˆ¤ì(€€€€€€€€€€€¥¹Ğ½É‘¥¹…°€ôÉ•…‘•È¹•Ñ=É‘¥¹…° ‰¥¹¥¥½}Í•ÉÙ¥¥¼ˆ¤ì(€€€€€€€€€€€ÍÑ…ÉÑ•€ôÉ•…‘•È¹%Í	9Õ±°¡½É‘¥¹…°¤€ü¹Õ±°€èÉ•…‘•È¹•Ñ…Ñ•Q¥µ”¡½É‘¥¹…°¤ì(€€€€€€€ô(€€€€€€€¥˜€¡…ÍÍ¥¹•€„ô•µÁ±½å•”¤Ñ¡É½Ü¹•Ü%¹Ù…±¥‘=Á•É…Ñ¥½¹á•ÁÑ¥½¸ ‰1„¥Ñ„…µ‰§Ì‘ÕÉ…¹Ñ”±„½Á•É…§Í¸¸ˆ¤ì(€€€€€€€¥˜€¡ÕÍ•È¹I½±”€ôôMÑ…™™I½±•Ì¹	…É‰•É¼€˜˜…ÍÍ¥¹•€„ôÕÍ•È¹µÁ±½å••%¤(€€€€€€€€€€€Ñ¡É½Ü¹•ÜU¹…ÕÑ¡½É¥é•‘•ÍÍá•ÁÑ¥½¸ ‰M½±¼ÁÕ•‘”…Ñ•¹‘•ÈÍÕÌÁÉ½Á¥…Ì¥Ñ…Ì¸ˆ¤ì(€€€€€€€¥˜€¡ÍÑ…ÑÕÌ€„ô€‰A9%9Qˆ¤Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰1„¥Ñ„å„¹¼•ÍÓ„Á•¹‘¥•¹Ñ”¸ˆ¤ì(€€€€€€€¥˜€¡½µÁ±•Ñ”€˜˜ÍÑ…ÉÑ•¥Ì¹Õ±°¤Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰%¹¥¥”±„…Ñ•¹§Í¸…¹Ñ•Ì‘”™¥¹…±¥é…É±„¸ˆ¤ì(€€€€€€€¥˜€ …½µÁ±•Ñ”€˜˜ÍÑ…ÉÑ•¥Ì¹½Ğ¹Õ±°¤Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰1„…Ñ•¹§Í¸å„½µ•¹ëÌ¸ˆ¤ì((€€€€€€€¥˜€ …½µÁ±•Ñ”¤(€€€€€€€ì(€€€€€€€€€€€¥˜€¡…İ…¥ĞM…±…È¡½¹¹•Ñ¥½¸°Ñà°(€€€€€€€€€€€€€€€€€€€€‰M1P¥I=4¥Ñ…Ì]!I•µÁ±•…‘½}¥õ•µÁ±½å•”9¥ğù¥9•ÍÑ…‘¼ôA9%9Qœ€ˆ(€€€€€€€€€€€€€€€€€€€€¬€‰9¥¹¥¥½}Í•ÉÙ¥¥¼%L9=P9U101%5%P€Äˆ°Ğ°(€€€€€€€€€€€€€€€€€€€€ ‰•µÁ±½å•”ˆ°•µÁ±½å•”¤°€ ‰¥ˆ°¥¤¤¥Ì¹½Ğ¹Õ±°¤(€€€€€€€€€€€€€€€Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰°‰…É‰•É¼å„Ñ¥•¹”Õ¹„…Ñ•¹§Í¸•¸ÕÉÍ¼¸ˆ¤ì(€€€€€€€€€€€¥˜€¡…İ…¥ĞM…±…È¡½¹¹•Ñ¥½¸°Ñà°(€€€€€€€€€€€€€€€€€€€€‰M1P¥I=4Ù•¹Ñ…Í}½µ‰½}Í•ÉÙ¥¥½Ì]!I•µÁ±•…‘½}¥õ•µÁ±½å•”9•ÍÑ…‘¼ô9}UIM<œ1%5%P€Äˆ°Ğ°(€€€€€€€€€€€€€€€€€€€€ ‰•µÁ±½å•”ˆ°•µÁ±½å•”¤¤¥Ì¹½Ğ¹Õ±°¤(€€€€€€€€€€€€€€€Ñ¡É½Ü¹•ÜÉÕµ•¹Ñá•ÁÑ¥½¸ ‰°‰…É‰•É¼å„Ñ¥•¹”Õ¹„…Ñ•¹§Í¸‘”½µ‰¼•¸ÕÉÍ¼¸ˆ¤ì(€€€€€€€€€€€…İ…¥Ğá•ÕÑ”¡½¹¹•Ñ¥½¸°Ñà°€‰UAQ¥Ñ…ÌMP¥¹¥¥½}Í•ÉÙ¥¥¼õ¹½Ü]!I¥õ¥ˆ°Ğ°(€€€€€€€€€€€€€€€€ ‰¹½Üˆ°	ÕÍ¥¹•ÍÍ9½Ü ¤¤°€ ‰¥ˆ°¥¤¤ì(€€€€€€€€€€€…İ…¥Ğá•ÕÑ”¡½¹¹•Ñ¥½¸°Ñà°(€€€€€€€€€€€€€€€€‰UAQÑÕÉ¹½ÌMP•ÍÑ…‘¼ô9}UIM<œ]!I¥Ñ…}¥õ¥9•ÍÑ…‘¼ô9}MAIœˆ°Ğ°€ ‰¥ˆ°¥¤¤ì(€€€€€€€€€€€…İ…¥ĞÕ‘¥Ğ¡½¹¹•Ñ¥½¸°Ñà°ÕÍ•È¹%°€‰%Q}%9%%ˆ°¥°Ğ¤ì(€€€€€€€ô(€€€€€€€•±Í”(€€€€€€€ì(€€€€€€€€€€€…İ…¥Ğá•ÕÑ”¡½¹¹•Ñ¥½¸°Ñà°(€€€€€€€€€€€€€€€€‰UAQ¥Ñ…ÌMP•ÍÑ…‘¼ô=5A1Qœ±™¥¹}Í•ÉÙ¥¥¼õ¹½Ü]!I¥õ¥ˆ°Ğ°(€€€€€€€€€€€€€€€€ ‰¹½Üˆ°	ÕÍ¥¹•ÍÍ9½Ü ¤¤°€ ‰¥ˆ°¥¤¤ì(€€€€€€€€€€€…İ…¥Ğá•ÕÑ”¡½¹¹•Ñ¥½¸°Ñà°(€€€€€€€€€€€€€€€€‰UAQÑÕÉ¹½ÌMP•ÍÑ…‘¼ô=5A1Q<œ]!I¥Ñ…}¥õ¥9•ÍÑ…‘¼%8€ 9}MAIœ°9}UIM<œ¤ˆ°Ğ°(€€€€€€€€€€€€€€€€ ‰¥ˆ°¥¤¤ì(€€€€€€€€€€€…İ…¥ĞÕ‘¥Ğ¡½¹¹•Ñ¥½¸°Ñà°ÕÍ•È¹%°€‰%Q}=5A1Qˆ°¥°Ğ¤ì(€€€€€€€ô(€€€€€€€…İ…¥ĞÑà¹½µµ¥ÑÍå¹Œ¡Ğ¤ì(€€€ô((€€€ÁÉ¥Ù…Ñ”ÍÑ…Ñ¥Œ…Ñ•Q¥µ”	ÕÍ¥¹•ÍÍ9½Ü ¤€ôøQ¥µ•i½¹•%¹™¼¹½¹Ù•ÉÑQ¥µ•É½µUÑŒ¡…Ñ•Q¥µ”¹UÑ9½Ü°(€€€€€€€Q¥µ•i½¹•%¹™¼¹¥¹‘MåÍÑ•µQ¥µ•i½¹•	å% ‰µ•É¥„½M…¹Ñ½}½µ¥¹¼ˆ¤¤ì(€€€ÁÉ¥Ù…Ñ”ÍÑ…Ñ¥ŒÙ½¥I•ÅÕ¥É•É•…Ñ”¡MÑ…™™%‘•¹Ñ¥ÑäÕÍ•È¤(€€€ì(€€€€€€€¥˜€ ……¹É•…Ñ”¡ÕÍ•È¹I½±”¤¤Ñ¡É½Ü¹•ÜU¹…ÕÑ¡½É¥é•‘•ÍÍá•ÁÑ¥½¸ ‰=Á•É…§Í¸¹¼Á•Éµ¥Ñ¥‘„¸ˆ¤ì(€€€ô(€€€ÁÉ¥Ù…Ñ”ÍÑ…Ñ¥Œ…Íå¹ŒQ…Í¬ñ%I•…‘=¹±å1¥ÍĞñM¡•‘Õ±•=ÁÑ¥½¸øø=ÁÑ¥½¹Ì¡5åMÅ±½¹¹•Ñ¥½¸½¹¹•Ñ¥½¸°ÍÑÉ¥¹œÍÅ°°…¹•±±…Ñ¥½¹Q½­•¸Ğ¤(€€€ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…È½µµ…¹€ô¹•Ü5åMÅ±½µµ…¹¡ÍÅ°°½¹¹•Ñ¥½¸¤ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…ÈÉ•…‘•È€ô…İ…¥Ğ½µµ…¹¹á•ÕÑ•I•…‘•ÉÍå¹Œ¡Ğ¤ì(€€€€€€€Ù…ÈÉ½İÌ€ô¹•Ü1¥ÍĞñM¡•‘Õ±•=ÁÑ¥½¸ø ¤ì(€€€€€€€İ¡¥±”€¡…İ…¥ĞÉ•…‘•È¹I•…‘Íå¹Œ¡Ğ¤¤É½İÌ¹‘¡¹•Ü¡É•…‘•È¹•Ñ%¹ĞØĞ ‰¥ˆ¤°É•…‘•È¹•ÑMÑÉ¥¹œ ‰¹½µ‰É”ˆ¤¤¤ì(€€€€€€€É•ÑÕÉ¸É½İÌì(€€€ô(€€€ÁÉ¥Ù…Ñ”ÍÑ…Ñ¥ŒÙ½¥‘¡5åMÅ±½µµ…¹½µµ…¹°Á…É…µÌ€¡ÍÑÉ¥¹œ9…µ”°½‰©•ĞY…±Õ”¥mtÙ…±Õ•Ì¤(€€€ì(€€€€€€€™½É•… €¡Ù…È€¡¹…µ”°Ù…±Õ”¤¥¸Ù…±Õ•Ì¤½µµ…¹¹A…É…µ•Ñ•ÉÌ¹‘‘]¥Ñ¡Y…±Õ”¡¹…µ”°Ù…±Õ”¤ì(€€€ô(€€€ÁÉ¥Ù…Ñ”ÍÑ…Ñ¥Œ…Íå¹ŒQ…Í¬ñ±½¹œüøM…±…È¡5åMÅ±½¹¹•Ñ¥½¸½¹¹•Ñ¥½¸°5åMÅ±QÉ…¹Í…Ñ¥½¸Ñà°ÍÑÉ¥¹œÍÅ°°(€€€€€€€…¹•±±…Ñ¥½¹Q½­•¸Ğ°Á…É…µÌ€¡ÍÑÉ¥¹œ9…µ”°½‰©•ĞY…±Õ”¥mtÙ…±Õ•Ì¤(€€€ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…È½µµ…¹€ô¹•Ü5åMÅ±½µµ…¹¡ÍÅ°°½¹¹•Ñ¥½¸°Ñà¤ì(€€€€€€€‘¡½µµ…¹°Ù…±Õ•Ì¤ì(€€€€€€€Ù…ÈÙ…±Õ”€ô…İ…¥Ğ½µµ…¹¹á•ÕÑ•M…±…ÉÍå¹Œ¡Ğ¤ì(€€€€€€€É•ÑÕÉ¸Ù…±Õ”¥Ì¹Õ±°½È	9Õ±°€ü¹Õ±°€è½¹Ù•ÉĞ¹Q½%¹ĞØĞ¡Ù…±Õ”°Õ±ÑÕÉ•%¹™¼¹%¹Ù…É¥…¹ÑÕ±ÑÕÉ”¤ì(€€€ô(€€€ÁÉ¥Ù…Ñ”ÍÑ…Ñ¥Œ…Íå¹ŒQ…Í¬á•ÕÑ”¡5åMÅ±½¹¹•Ñ¥½¸½¹¹•Ñ¥½¸°5åMÅ±QÉ…¹Í…Ñ¥½¸Ñà°ÍÑÉ¥¹œÍÅ°°(€€€€€€€…¹•±±…Ñ¥½¹Q½­•¸Ğ°Á…É…µÌ€¡ÍÑÉ¥¹œ9…µ”°½‰©•ĞY…±Õ”¥mtÙ…±Õ•Ì¤(€€€ì(€€€€€€€…İ…¥ĞÕÍ¥¹œÙ…È½µµ…¹€ô¹•Ü5åMÅ±½µµ…¹¡ÍÅ°°½¹¹•Ñ¥½¸°Ñà¤ì(€€€€€€€‘¡½µµ…¹°Ù…±Õ•Ì¤ì(€€€€€€€…İ…¥Ğ½µµ…¹¹á•ÕÑ•9½¹EÕ•ÉåÍå¹Œ¡Ğ¤ì(€€€ô(€€€ÁÉ¥Ù…Ñ”ÍÑ…Ñ¥ŒQ…Í¬Õ‘¥Ğ¡5åMÅ±½¹¹•Ñ¥½¸½¹¹•Ñ¥½¸°5åMÅ±QÉ…¹Í…Ñ¥½¸Ñà°±½¹œÕÍ•È°(€€€€€€€ÍÑÉ¥¹œ…Ñ¥½¸°±½¹œÉ•™•É•¹”°…¹•±±…Ñ¥½¹Q½­•¸Ğ¤€ôøá•ÕÑ”¡½¹¹•Ñ¥½¸°Ñà°(€€€€€€€€‰%9MIP%9Q<…Õ‘¥Ñ½É¥„¡ÕÍÕ…É¥½}¥±…¥½¸±É•™•É•¹¥„¤Y1UL€¡ÕÍ•È±…Ñ¥½¸±É•™•É•¹”¤ˆ°Ğ°(€€€€€€€€ ‰ÕÍ•Èˆ°ÕÍ•È¤°€ ‰…Ñ¥½¸ˆ°…Ñ¥½¸¤°€ ‰É•™•É•¹”ˆ°É•™•É•¹”¹Q½MÑÉ¥¹œ¡Õ±ÑÕÉ•%¹™¼¹%¹Ù…É¥…¹ÑÕ±ÑÕÉ”¤¤¤ì)ô(
